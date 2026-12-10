@@ -23,6 +23,7 @@ void configLoad() {
   cfg.geoOk = prefs.getBool("geo", false);
   cfg.radiusKm = prefs.getUChar("rad", 5);
   cfg.fuel = (Fuel)prefs.getUChar("fuel", FUEL_E5);
+  cfg.fuelMask = prefs.getUChar("fmask", 0x07);
   cfg.intervalMin = prefs.getUShort("intv", 30);
   cfg.nightEnabled = prefs.getBool("night", true);
   cfg.nightFrom = prefs.getUShort("nfrom", 22 * 60);
@@ -39,7 +40,8 @@ void configLoad() {
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
   prefs.end();
-  if (cfg.fuel > FUEL_DIESEL) cfg.fuel = FUEL_E5;
+  if ((cfg.fuelMask & 0x07) == 0) cfg.fuelMask = 0x07;
+  if (cfg.fuel > FUEL_DIESEL || !(cfg.fuelMask & (1 << cfg.fuel))) cfg.fuel = firstFuel();
   if (cfg.radiusKm < 1 || cfg.radiusKm > 25) cfg.radiusKm = 5;
   if (cfg.intervalMin < 15) cfg.intervalMin = 30;
   if (cfg.apPass.length() < 8) cfg.apPass = DEFAULT_AP_PASS;
@@ -58,6 +60,7 @@ void configSave() {
   prefs.putBool("geo", cfg.geoOk);
   prefs.putUChar("rad", cfg.radiusKm);
   prefs.putUChar("fuel", (uint8_t)cfg.fuel);
+  prefs.putUChar("fmask", cfg.fuelMask);
   prefs.putUShort("intv", cfg.intervalMin);
   prefs.putBool("night", cfg.nightEnabled);
   prefs.putUShort("nfrom", cfg.nightFrom);
@@ -80,6 +83,20 @@ void configClearWifi() {
   cfg.wifiSsid = "";
   cfg.wifiPass = "";
   configSave();
+}
+
+Fuel firstFuel() {
+  for (int f = 0; f < 3; f++)
+    if (cfg.fuelMask & (1 << f)) return (Fuel)f;
+  return FUEL_E5;
+}
+
+Fuel stepFuel(Fuel f, int dir) {
+  for (int i = 1; i <= 3; i++) {
+    int n = ((int)f + dir * i + 3) % 3;
+    if (cfg.fuelMask & (1 << n)) return (Fuel)n;
+  }
+  return f;
 }
 
 String hashPassword(const String &salt, const String &pw) {

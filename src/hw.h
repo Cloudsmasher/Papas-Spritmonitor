@@ -37,9 +37,9 @@ Canvas &canvas();
 void displayShow();
 
 // Deep Sleep. wakeAtUtc = 0 → nur Tasten wecken. keysMask: welche Tasten wecken.
-enum WakeKeys { WAKE_KEY0 = 1, WAKE_KEY1 = 2 };
+enum WakeKeys { WAKE_KEY0 = 1, WAKE_KEY1 = 2, WAKE_KEY2 = 4 };
 [[noreturn]] void deepSleep(time_t wakeAtUtc, int keys);
 
-enum WakeReason { WAKE_POWERON, WAKE_TIMER, WAKE_KEY0_SHORT, WAKE_KEY0_LONG, WAKE_KEY1_PRESS, WAKE_OTHER };
+enum WakeReason { WAKE_POWERON, WAKE_TIMER, WAKE_KEY0_SHORT, WAKE_KEY0_LONG, WAKE_KEY1_PRESS, WAKE_KEY2_PRESS, WAKE_OTHER };
 WakeReason wakeReason();
 }  // namespace hw

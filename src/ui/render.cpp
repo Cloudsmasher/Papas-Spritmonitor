@@ -639,16 +639,14 @@ static void footer(Canvas &c, const MainView &v) {
                              : "Preise: Tankerkönig (MTS-K)  ·  Wetter: Open-Meteo.com",
                     BLACK);
 
-  // rechts: Aktualisiert · IP · Akku · WLAN
+  // rechts: Aktualisiert · Akku · WLAN
   bool low = v.batteryPct >= 0 && v.batteryPct < 15;
-  char upd[24], ip[32], bat[16];
+  char upd[24], bat[16];
   snprintf(upd, sizeof upd, "Aktualisiert %02d:%02d", v.refreshH, v.refreshM);
-  snprintf(ip, sizeof ip, "  ·  IP %s", v.ip);
   snprintf(bat, sizeof bat, "  ·  Akku %d %%", v.batteryPct);
-  Run r[4];
+  Run r[3];
   int n = 0;
   r[n++] = {&R12, upd, BLACK};
-  if (v.ip[0]) r[n++] = {&R12, ip, BLACK};
   if (v.batteryPct >= 0) r[n++] = {&R12, bat, low ? RED : BLACK};
   r[n++] = {&R12, v.wifiOk ? "  ·  WLAN ok" : "  ·  WLAN Fehler", v.wifiOk ? BLACK : RED};
   int x = Canvas::W - 14 - runsWidth(r, n);

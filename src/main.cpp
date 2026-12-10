@@ -21,6 +21,7 @@ static const char *reasonName(hw::WakeReason r) {
     case hw::WAKE_KEY0_SHORT: return "grüne Taste";
     case hw::WAKE_KEY0_LONG: return "grüne Taste lang";
     case hw::WAKE_KEY1_PRESS: return "mittlere Taste";
+    case hw::WAKE_KEY2_PRESS: return "linke Taste";
     default: return "anderer Grund";
   }
 }
@@ -51,7 +52,9 @@ void setup() {
     case hw::WAKE_KEY0_LONG:
       portal::run(portal::MODE_MAINT, nullptr);
     case hw::WAKE_KEY1_PRESS:
-      cfg.fuel = (Fuel)((cfg.fuel + 1) % 3);
+    case hw::WAKE_KEY2_PRESS:
+      // mittlere Taste = nächste Sorte, linke Taste = vorherige Sorte
+      cfg.fuel = stepFuel(cfg.fuel, why == hw::WAKE_KEY1_PRESS ? 1 : -1);
       configSave();
       LOG.printf("[key] Sorte gewechselt auf %d\n", (int)cfg.fuel);
       app::runCycle();
@@ -66,7 +69,7 @@ void setup() {
                      lt.tm_hour * 3600 + lt.tm_min * 60;
         if (sched::inNight(ln, p)) {
           LOG.println("[sleep] Nachtpause");
-          hw::deepSleep(app::computeNextWake(now), hw::WAKE_KEY0 | hw::WAKE_KEY1);
+          hw::deepSleep(app::computeNextWake(now), hw::WAKE_KEY0 | hw::WAKE_KEY1 | hw::WAKE_KEY2);
         }
       }
       app::runCycle();

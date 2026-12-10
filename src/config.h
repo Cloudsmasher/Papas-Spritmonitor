@@ -12,7 +12,8 @@ struct Settings {
   String place;     // "01067 Dresden"
   bool geoOk = false;
   uint8_t radiusKm = 5;
-  Fuel fuel = FUEL_E5;
+  Fuel fuel = FUEL_E5;      // aktuell angezeigte Sorte
+  uint8_t fuelMask = 0x07;  // auswählbare Sorten: Bit0 E5, Bit1 E10, Bit2 Diesel
   uint16_t intervalMin = 30;
   bool nightEnabled = true;
   uint16_t nightFrom = 22 * 60, nightTo = 6 * 60;
@@ -38,6 +39,10 @@ void configLoad();
 void configSave();
 // Geschenkmodus: WLAN-Daten löschen, Rest behalten
 void configClearWifi();
+// erste ausgewählte Sorte (Reihenfolge E5, E10, Diesel – E5 also immer zuerst)
+Fuel firstFuel();
+// nächste/vorherige ausgewählte Sorte (dir = +1 / -1)
+Fuel stepFuel(Fuel f, int dir);
 
 String hashPassword(const String &salt, const String &pw);
 bool checkAdminPassword(const String &pw);

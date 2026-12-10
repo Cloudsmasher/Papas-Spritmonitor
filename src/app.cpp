@@ -292,7 +292,7 @@ void runCycle(bool alreadyOnline) {
   }
   storeSave();
   // ohne gültige Uhrzeit in 30 min erneut versuchen
-  hw::deepSleep(next ? next : time(nullptr) + 30 * 60, hw::WAKE_KEY0 | hw::WAKE_KEY1);
+  hw::deepSleep(next ? next : time(nullptr) + 30 * 60, hw::WAKE_KEY0 | hw::WAKE_KEY1 | hw::WAKE_KEY2);
 }
 
 static void fillGift(GiftView &g) {

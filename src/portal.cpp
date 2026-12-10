@@ -116,6 +116,7 @@ static void handleConfig() {
   d["geoOk"] = cfg.geoOk;
   d["radius"] = cfg.radiusKm;
   d["fuel"] = (int)cfg.fuel;
+  d["fuelMask"] = cfg.fuelMask;
   d["interval"] = cfg.intervalMin;
   d["night"] = cfg.nightEnabled;
   d["nightFrom"] = cfg.nightFrom;
@@ -206,8 +207,10 @@ static void handleSave() {
     int rad = server.arg("rad").toInt();
     if (rad < 1 || rad > 25) return sendErr("Der Umkreis muss zwischen 1 und 25 km liegen.");
     cfg.radiusKm = rad;
-    int fuel = server.arg("fuel").toInt();
-    cfg.fuel = (Fuel)(fuel >= 0 && fuel <= 2 ? fuel : 0);
+    int mask = server.arg("fmask").toInt() & 0x07;
+    if (!mask) return sendErr("Bitte mindestens eine Spritsorte auswählen.");
+    cfg.fuelMask = mask;
+    cfg.fuel = firstFuel();  // Super E5 zuerst, sofern ausgewählt
     int intv = server.arg("intv").toInt();
     cfg.intervalMin = (intv == 15 || intv == 60) ? intv : 30;
     cfg.nightEnabled = server.arg("night") == "1";

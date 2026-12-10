@@ -12,7 +12,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 |---|---|
 | Grün (rechts) kurz | sofort aktualisieren |
 | Grün lang (3 s) | Wartungsmodus: Webseite im Heim-WLAN (`http://spritmonitor.local`), 15 Minuten |
-| Mitte | Sorte wechseln (E5 → E10 → Diesel) |
+| Mitte / Links | nächste / vorherige Spritsorte (Auswahl im Webportal) |
 
 Ohne Einrichtung öffnet das Gerät den Hotspot `Spritmonitor-Setup` (Passwort steht auf dem Display).
 

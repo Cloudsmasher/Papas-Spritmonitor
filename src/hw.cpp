@@ -25,6 +25,7 @@ void begin() {
   // nach dem Deep Sleep sind die Tasten noch als RTC-GPIO konfiguriert
   rtc_gpio_deinit((gpio_num_t)PIN_KEY0);
   rtc_gpio_deinit((gpio_num_t)PIN_KEY1);
+  rtc_gpio_deinit((gpio_num_t)PIN_KEY2);
   pinMode(PIN_KEY0, INPUT_PULLUP);
   pinMode(PIN_KEY1, INPUT_PULLUP);
   pinMode(PIN_KEY2, INPUT_PULLUP);
@@ -179,10 +180,11 @@ void deepSleep(time_t wakeAtUtc, int keys) {
   uint64_t mask = 0;
   if (keys & WAKE_KEY0) mask |= 1ULL << PIN_KEY0;
   if (keys & WAKE_KEY1) mask |= 1ULL << PIN_KEY1;
+  if (keys & WAKE_KEY2) mask |= 1ULL << PIN_KEY2;
   if (mask) {
     // Pull-ups auch im Deep Sleep aktiv halten
     esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
-    for (int pin : {PIN_KEY0, PIN_KEY1}) {
+    for (int pin : {PIN_KEY0, PIN_KEY1, PIN_KEY2}) {
       if (!(mask & (1ULL << pin))) continue;
       rtc_gpio_init((gpio_num_t)pin);
       rtc_gpio_set_direction((gpio_num_t)pin, RTC_GPIO_MODE_INPUT_ONLY);
@@ -210,6 +212,7 @@ WakeReason wakeReason() {
   if (causes & (1UL << ESP_SLEEP_WAKEUP_EXT1)) {
     uint64_t st = esp_sleep_get_ext1_wakeup_status();
     if (st & (1ULL << PIN_KEY1)) return WAKE_KEY1_PRESS;
+    if (st & (1ULL << PIN_KEY2)) return WAKE_KEY2_PRESS;
     // KEY0: lang gedrückt (3 s) = Wartungsmodus
     uint32_t t0 = millis();
     while (key0Pressed() && millis() - t0 < 3000) delay(20);

@@ -28,6 +28,7 @@ button:disabled{opacity:.5}
 details summary{cursor:pointer;font-weight:700;padding:10px 0}
 .big{font-size:20px;padding:16px}
 .hide{display:none}
+label.chk{font-weight:400;margin:6px 0}
 footer{text-align:center;font-size:13px;color:#666;padding:6px 14px 28px}
 footer b{color:#1e8c3c}
 </style></head><body>
@@ -61,8 +62,12 @@ footer b{color:#1e8c3c}
   <div class="hint" id="key_h"></div>
   <label for="loc">Postleitzahl oder Adresse</label><input id="loc" placeholder="z. B. 01067 oder Hauptstraße 1, Dresden">
   <div class="hint" id="loc_h"></div>
-  <div class="row"><div><label for="rad">Umkreis (km)</label><input id="rad" type="number" min="1" max="25"></div>
-  <div><label for="fuel">Sorte</label><select id="fuel"><option value="0">Super E5</option><option value="1">Super E10</option><option value="2">Diesel</option></select></div></div>
+  <label for="rad">Umkreis (km)</label><input id="rad" type="number" min="1" max="25">
+  <label>Spritsorten</label>
+  <label class="chk"><input type="checkbox" id="f0">Super E5</label>
+  <label class="chk"><input type="checkbox" id="f1">Super E10</label>
+  <label class="chk"><input type="checkbox" id="f2">Diesel</label>
+  <div class="hint">Mit den Pfeiltasten am Display schaltest du zwischen den ausgewählten Sorten um (mittlere Taste = nächste, linke Taste = vorherige). Super E5 wird immer zuerst angezeigt.</div>
   <label for="intv">Aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
   <label><input type="checkbox" id="night">Nachtpause (keine Updates)</label>
   <label><input type="checkbox" id="cz">Tschechien-Vergleich (Tank ONO) anzeigen</label>
@@ -127,7 +132,7 @@ async function load(){
  $('pass_h').textContent=C.hasPass?'Gespeichert – leer lassen, um es zu behalten.':'';
  $('key_h').textContent=C.hasKey?'Gespeichert – leer lassen, um ihn zu behalten.':'Optional – ohne Key startet das Display, zeigt aber keine Preise. Kostenlos unter creativecommons.tankerkoenig.de';
  $('loc').value=C.location;$('loc_h').textContent=C.geoOk?('Gefunden: '+C.place):'';
- $('rad').value=C.radius;$('fuel').value=C.fuel;$('intv').value=C.interval;
+ $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
@@ -150,7 +155,7 @@ async function scan(r){
 function ssidOf(sel,man){return $(sel).value=='__m'?$(man).value.trim():$(sel).value}
 async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
-  rad:$('rad').value,cz:$('cz').checked?1:0,fuel:$('fuel').value,intv:$('intv').value,night:$('night').checked?1:0,
+  rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim()};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);

@@ -1,0 +1,99 @@
+// Daten, die der Renderer anzeigt. Bewusst ohne Arduino-Typen, damit das Layout
+// auch am PC (tools/preview) gerendert werden kann.
+#pragma once
+#include <stdint.h>
+
+enum Fuel : uint8_t { FUEL_E5 = 0, FUEL_E10 = 1, FUEL_DIESEL = 2 };
+const char *fuelLabel(Fuel f);  // "Super E5", "Super E10", "Diesel"
+
+struct StationView {
+  char name[48];
+  char street[64];
+  float distKm;
+  float price;
+  int8_t trend;   // -1 günstiger, 0 gleich, +1 teurer
+  bool hasTrend;  // false bei neuer Station ohne Vorwert
+};
+
+struct ForecastDay {
+  int8_t wday;  // 0 = Montag
+  int16_t code;  // WMO-Wettercode
+  float tmin, tmax;
+};
+
+struct MainView {
+  // Datum/Uhrzeit (lokal)
+  int year, month, day, wday;  // wday 0 = Montag
+  int dataHour, dataMin;       // Stand der Preisdaten
+  bool hasData;                // überhaupt schon Daten vorhanden?
+  bool stale;                  // letzte Abfrage fehlgeschlagen
+
+  // Akku / WLAN
+  int batteryPct;  // -1 = unbekannt
+  bool wifiOk;
+  char statusNote[64];  // Fehlerursache oder "Aktualisiert auf vX.Y.Z"
+  bool noteError;       // statusNote rot darstellen
+
+  // Preise
+  Fuel fuel;
+  int radiusKm;
+  char place[64];  // "01067 Dresden"
+  int nStations;   // 0 … 4 angezeigt
+  StationView st[4];
+  int nOpen;       // geöffnete Stationen mit Preis im Umkreis
+  float avg;       // Durchschnitt im Umkreis
+  float spanCt;    // max − min in Cent
+
+  bool hasDayLow;
+  float dayLow;
+  int dayLowHour, dayLowMin;
+  char dayLowName[48];
+
+  // Wetter
+  bool hasWeather;
+  float tempNow;
+  int16_t codeNow;
+  bool isDay;
+  float tmin, tmax;
+  int rainProb;
+  ForecastDay fc[3];
+  bool hasSun;
+  int sunriseH, sunriseM, sunsetH, sunsetM;
+
+  // Raumklima (SHT4x)
+  bool hasRoom;
+  float roomT, roomH;
+
+  // Zeitplan
+  bool hasNext;
+  int nextH, nextM;
+  bool nightEnabled;
+  int nightFromH, nightFromM, nightToH, nightToM;
+};
+
+// Einrichtungs-/Hotspot-Bildschirm
+struct SetupView {
+  char ssid[33];
+  char password[65];
+  char title[64];   // z. B. "Einrichtung" / "Einrichtungs-WLAN ist an"
+  char reason[96];  // z. B. "Noch nicht eingerichtet"
+  bool gift;        // vereinfachte Anleitung (Geschenkmodus: nur WLAN wählen)
+  char version[16];
+};
+
+// Geschenk-Startbildschirm
+struct GiftView {
+  char line1[64];
+  char line2[96];  // Das Wort "Spritmonitor" wird grün und fett hervorgehoben
+  char ssid[33];
+  char password[65];
+  char switchHint[96];  // Schritt 1, Haupttext
+};
+
+// Wartungsbildschirm
+struct MaintenanceView {
+  char ip[16];
+  char mdns[48];
+  char version[16];
+  int minutes;
+};

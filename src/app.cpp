@@ -1,0 +1,337 @@
+#include "app.h"
+
+#include <WiFi.h>
+
+#include <algorithm>
+
+#include "config.h"
+#include "hw.h"
+#include "net.h"
+#include "ota.h"
+#include "services.h"
+#include "store.h"
+#include "ui/calendar.h"
+#include "ui/render.h"
+#include "ui/schedule.h"
+#include "version.h"
+
+namespace app {
+
+static const int WEATHER_MAX_AGE_S = 55 * 60;
+static const int MIN_FETCH_GAP_S = 5 * 60;
+
+// lokale Zeit als "Epoche" (für Tagesrechnungen und den Zeitplan)
+static int64_t localEpoch(time_t utc) {
+  struct tm lt;
+  localtime_r(&utc, &lt);
+  return (int64_t)cal::daysFromCivil(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday) * 86400 + lt.tm_hour * 3600 +
+         lt.tm_min * 60 + lt.tm_sec;
+}
+
+static uint32_t rnd() { return esp_random(); }
+
+static sched::Params schedParams() {
+  sched::Params p;
+  p.intervalMin = cfg.intervalMin;
+  p.deviceOffset = cfg.deviceOffset < 0 ? 7 : cfg.deviceOffset;
+  p.nightEnabled = cfg.nightEnabled;
+  p.nightFromMin = cfg.nightFrom;
+  p.nightToMin = cfg.nightTo;
+  return p;
+}
+
+time_t computeNextWake(time_t now) {
+  int64_t ln = localEpoch(now);
+  int64_t lw = sched::nextWake(ln, schedParams(), rnd);
+  return (time_t)(now + (lw - ln));
+}
+
+static void applyPrices(const svc::PriceResult &r, time_t now) {
+  // Vorwerte für die Trendpfeile sichern
+  if (store.fetched) {
+    store.nPrev = store.nStations;
+    for (int i = 0; i < store.nStations; i++) {
+      memcpy(store.prev[i].id, store.st[i].id, sizeof store.prev[i].id);
+      memcpy(store.prev[i].price, store.st[i].price, sizeof store.prev[i].price);
+    }
+  }
+  store.nStations = r.n;
+  memcpy(store.st, r.st, sizeof(StationRec) * r.n);
+  memcpy(store.stats, r.stats, sizeof store.stats);
+  store.fetched = now;
+
+  // Tagestief je Sorte
+  int64_t ln = localEpoch(now);
+  int32_t today = (int32_t)(ln / 86400);
+  for (int fu = 0; fu < 3; fu++) {
+    const StationRec *best = nullptr;
+    for (int i = 0; i < r.n; i++)
+      if (r.st[i].open && r.st[i].price[fu] > 0 && (!best || r.st[i].price[fu] < best->price[fu])) best = &r.st[i];
+    DayLow &d = store.low[fu];
+    if (d.day != today) d.day = 0;
+    if (best && (d.day == 0 || best->price[fu] < d.price - 0.0005f)) {
+      d.day = today;
+      d.price = best->price[fu];
+      d.hour = (ln % 86400) / 3600;
+      d.min = (ln % 3600) / 60;
+      memcpy(d.name, best->title, sizeof d.name);
+    }
+  }
+}
+
+static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk) {
+  memset(&v, 0, sizeof v);
+  struct tm lt;
+  localtime_r(&now, &lt);
+  v.year = lt.tm_year + 1900;
+  v.month = lt.tm_mon + 1;
+  v.day = lt.tm_mday;
+  v.wday = (lt.tm_wday + 6) % 7;
+
+  v.hasData = store.fetched > 0;
+  if (v.hasData) {
+    struct tm ft;
+    time_t f = (time_t)store.fetched;
+    localtime_r(&f, &ft);
+    v.dataHour = ft.tm_hour;
+    v.dataMin = ft.tm_min;
+  }
+  v.stale = store.lastError != ERR_NONE;
+  v.wifiOk = wifiOk;
+  float bv = hw::batteryVolts();
+  v.batteryPct = hw::batteryPercent(bv);
+  LOG.printf("[bat] %.2f V = %d %%\n", bv, v.batteryPct);
+
+  if (store.lastError != ERR_NONE) {
+    snprintf(v.statusNote, sizeof v.statusNote, "%s", store.errorMsg);
+    v.noteError = true;
+  } else if (cfg.lastVersion.length() && cfg.lastVersion != FW_VERSION) {
+    snprintf(v.statusNote, sizeof v.statusNote, "Aktualisiert auf v%s", FW_VERSION);
+  }
+
+  Fuel fu = cfg.fuel;
+  v.fuel = fu;
+  v.radiusKm = cfg.radiusKm;
+  snprintf(v.place, sizeof v.place, "%s", cfg.place.c_str());
+
+  // Stationen für die gewählte Sorte, nach Preis sortiert
+  int idx[MAX_STATIONS], n = 0;
+  for (int i = 0; i < store.nStations; i++)
+    if (store.st[i].open && store.st[i].price[fu] > 0) idx[n++] = i;
+  // Einfügesortierung nach Preis, bei Gleichstand nach Entfernung (n <= 12)
+  auto less = [&](int a, int b) {
+    if (store.st[a].price[fu] != store.st[b].price[fu]) return store.st[a].price[fu] < store.st[b].price[fu];
+    return store.st[a].dist < store.st[b].dist;
+  };
+  for (int i = 1; i < n; i++) {
+    int x = idx[i], j = i - 1;
+    while (j >= 0 && less(x, idx[j])) {
+      idx[j + 1] = idx[j];
+      j--;
+    }
+    idx[j + 1] = x;
+  }
+  v.nStations = n < 4 ? n : 4;
+  for (int k = 0; k < v.nStations; k++) {
+    const StationRec &s = store.st[idx[k]];
+    StationView &o = v.st[k];
+    snprintf(o.name, sizeof o.name, "%s", s.title);
+    snprintf(o.street, sizeof o.street, "%s", s.street);
+    o.distKm = s.dist;
+    o.price = s.price[fu];
+    for (int p = 0; p < store.nPrev; p++) {
+      if (strcmp(store.prev[p].id, s.id) == 0 && store.prev[p].price[fu] > 0) {
+        float d = s.price[fu] - store.prev[p].price[fu];
+        o.hasTrend = true;
+        o.trend = d < -0.0005f ? -1 : (d > 0.0005f ? 1 : 0);
+        break;
+      }
+    }
+  }
+  const FuelStats &st = store.stats[fu];
+  v.nOpen = st.nOpen;
+  v.avg = st.avg;
+  v.spanCt = (st.maxP - st.minP) * 100.0f;
+
+  int32_t today = (int32_t)(localEpoch(now) / 86400);
+  const DayLow &dl = store.low[fu];
+  if (dl.day == today) {
+    v.hasDayLow = true;
+    v.dayLow = dl.price;
+    v.dayLowHour = dl.hour;
+    v.dayLowMin = dl.min;
+    snprintf(v.dayLowName, sizeof v.dayLowName, "%s", dl.name);
+  }
+
+  const WeatherCache &w = store.wx;
+  if (w.fetched && now - w.fetched < 6 * 3600) {
+    v.hasWeather = true;
+    v.tempNow = w.tempNow;
+    v.codeNow = w.codeNow;
+    v.isDay = w.isDay;
+    v.tmin = w.tmin;
+    v.tmax = w.tmax;
+    v.rainProb = w.rainProb;
+    for (int i = 0; i < 3; i++) v.fc[i] = {w.fcWday[i], w.fcCode[i], w.fcMin[i], w.fcMax[i]};
+    v.hasSun = true;
+    v.sunriseH = w.sunriseH;
+    v.sunriseM = w.sunriseM;
+    v.sunsetH = w.sunsetH;
+    v.sunsetM = w.sunsetM;
+  }
+
+  float t, h;
+  if (hw::readSht4x(t, h)) {
+    v.hasRoom = true;
+    v.roomT = t;
+    v.roomH = h;
+  }
+
+  if (nextWake) {
+    struct tm nt;
+    localtime_r(&nextWake, &nt);
+    v.hasNext = true;
+    v.nextH = nt.tm_hour;
+    v.nextM = nt.tm_min;
+  }
+  v.nightEnabled = cfg.nightEnabled;
+  v.nightFromH = cfg.nightFrom / 60;
+  v.nightFromM = cfg.nightFrom % 60;
+  v.nightToH = cfg.nightTo / 60;
+  v.nightToM = cfg.nightTo % 60;
+}
+
+void runCycle(bool alreadyOnline) {
+  bool online = alreadyOnline || net::connect(cfg.wifiSsid, cfg.wifiPass);
+  if (online && cfg.deviceOffset < 0) {
+    // esp_random() liefert erst mit aktivem WLAN echte Zufallswerte
+    cfg.deviceOffset = esp_random() % 60;
+    configSave();
+  }
+  bool timeOk = net::syncTime(online);
+  time_t now = time(nullptr);
+  bool shown = false;
+  bool dataOk = false;  // für Rollback-Schutz: hat der Abruf geklappt?
+
+  if (online) {
+    if (!cfg.apiKey.length()) {
+      store.lastError = ERR_KEY;
+      snprintf(store.errorMsg, sizeof store.errorMsg, "Kein Tankerkönig-API-Key eingetragen");
+    } else if (!store.fetched || now - store.lastAttempt >= MIN_FETCH_GAP_S || now < store.lastAttempt) {
+      store.lastAttempt = now;
+      static svc::PriceResult r;
+      r = svc::PriceResult();
+      svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, r);
+      if (r.err == ERR_NONE) {
+        applyPrices(r, now);
+        store.lastError = ERR_NONE;
+        store.errorMsg[0] = 0;
+        dataOk = true;
+      } else {
+        store.lastError = r.err;
+        snprintf(store.errorMsg, sizeof store.errorMsg, "%s", r.message.c_str());
+      }
+    } else {
+      LOG.println("[tk] letzte Abfrage < 5 min her, nutze gespeicherte Daten");
+      dataOk = store.lastError == ERR_NONE;
+    }
+    bool wxOk = store.wx.fetched && now - store.wx.fetched <= WEATHER_MAX_AGE_S && now >= store.wx.fetched;
+    if (!wxOk) {
+      WeatherCache w = store.wx;
+      wxOk = svc::fetchWeather(cfg.lat, cfg.lon, w);
+      if (wxOk) store.wx = w;
+    }
+    // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
+    if (!cfg.apiKey.length()) dataOk = wxOk;
+  } else {
+    store.lastError = ERR_WIFI;
+    snprintf(store.errorMsg, sizeof store.errorMsg, "Keine WLAN-Verbindung");
+  }
+  net::off();
+
+  time_t next = timeOk ? computeNextWake(now) : 0;
+  store.nextWake = next;
+  static MainView v;
+  buildView(v, now, next, online);
+  ui::renderMain(hw::canvas(), v);
+  hw::displayShow();
+  shown = true;
+
+  // Rollback-Schutz: nur bestätigen, wenn WLAN + Daten + Anzeige geklappt haben
+  if (online && dataOk && shown) ota::markValidIfPending();
+  if (cfg.lastVersion != FW_VERSION) {
+    // "Aktualisiert auf …" nur einmal anzeigen
+    if (dataOk) {
+      cfg.lastVersion = FW_VERSION;
+      configSave();
+    }
+  }
+  storeSave();
+  // ohne gültige Uhrzeit in 30 min erneut versuchen
+  hw::deepSleep(next ? next : time(nullptr) + 30 * 60, hw::WAKE_KEY0 | hw::WAKE_KEY1);
+}
+
+static void fillGift(GiftView &g) {
+  memset(&g, 0, sizeof g);
+  snprintf(g.line1, sizeof g.line1, "%s", cfg.giftLine1.c_str());
+  snprintf(g.line2, sizeof g.line2, "%s", cfg.giftLine2.c_str());
+  snprintf(g.ssid, sizeof g.ssid, "%s", cfg.apSsid.c_str());
+  snprintf(g.password, sizeof g.password, "%s", cfg.apPass.c_str());
+  snprintf(g.switchHint, sizeof g.switchHint, "%s", GIFT_SWITCH_HINT);
+}
+
+void showGiftAndSleep() {
+  static GiftView g;
+  fillGift(g);
+  ui::renderGift(hw::canvas(), g);
+  hw::displayShow();
+  hw::deepSleep(0, hw::WAKE_KEY0);
+}
+
+void activateGiftMode() {
+  LOG.println("[gift] Geschenkmodus wird aktiviert");
+  WiFi.disconnect(true, true);  // auch die im WLAN-Treiber gespeicherten Daten
+  cfg.wifiSsid = "";
+  cfg.wifiPass = "";
+  cfg.giftMode = true;
+  configSave();
+  storeClearHistory();
+  WiFi.mode(WIFI_OFF);
+  showGiftAndSleep();
+}
+
+void drawSetupScreen(const char *title, const char *reason, bool gift) {
+  static SetupView s;
+  memset(&s, 0, sizeof s);
+  snprintf(s.ssid, sizeof s.ssid, "%s", cfg.apSsid.c_str());
+  snprintf(s.password, sizeof s.password, "%s", cfg.apPass.c_str());
+  snprintf(s.title, sizeof s.title, "%s", title);
+  snprintf(s.reason, sizeof s.reason, "%s", reason);
+  snprintf(s.version, sizeof s.version, "%s", FW_VERSION);
+  s.gift = gift;
+  ui::renderSetup(hw::canvas(), s);
+  hw::displayShow();
+}
+
+void drawMaintenanceScreen(const String &ip, int minutes) {
+  static MaintenanceView m;
+  memset(&m, 0, sizeof m);
+  snprintf(m.ip, sizeof m.ip, "%s", ip.c_str());
+  snprintf(m.mdns, sizeof m.mdns, "%s.local", MDNS_NAME);
+  snprintf(m.version, sizeof m.version, "%s", FW_VERSION);
+  m.minutes = minutes;
+  ui::renderMaintenance(hw::canvas(), m);
+  hw::displayShow();
+}
+
+void drawMessage(const char *title, const char *l1, const char *l2) {
+  ui::renderMessage(hw::canvas(), title, l1, l2);
+  hw::displayShow();
+}
+
+void drawGiftConfirm() {
+  ui::renderGiftConfirm(hw::canvas());
+  hw::displayShow();
+}
+
+}  // namespace app

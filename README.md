@@ -1,20 +1,52 @@
 # Papas Spritmonitor
 
-Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-Ink Spectra 6, 800×480), das die Spritpreise der Tankstellen in der Umgebung über die [Tankerkönig-API](https://creativecommons.tankerkoenig.de/) anzeigt.
+Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-Ink Spectra 6, 800×480). Es zeigt die günstigsten Tankstellen im Umkreis ([Tankerkönig](https://creativecommons.tankerkoenig.de/)), dazu Wetter ([Open-Meteo](https://open-meteo.com/)), Datum, Feiertage (Sachsen) und Raumklima.
 
-Geplant: Standalone mit Akku und Deep Sleep, Einrichtung über WLAN-Hotspot mit Captive Portal (WLAN, API-Key, Sprit-Art, Adresse, Umkreis).
+- Läuft eigenständig mit Akku und Deep Sleep, ohne Home Assistant und ohne Server
+- Einrichtung über einen WLAN-Hotspot mit Captive Portal (QR-Code auf dem Display)
+- Updates per Webseite: von GitHub-Releases oder als Datei-Upload, mit Rollback
 
-## Stand
-- PlatformIO-Projekt mit Hello World / Farbtest auf dem Display – funktioniert.
+## Bedienung
+
+| Taste | Funktion |
+|---|---|
+| Grün (rechts) kurz | sofort aktualisieren |
+| Grün lang (3 s) | Wartungsmodus: Webseite im Heim-WLAN (`http://spritmonitor.local`), 15 Minuten |
+| Mitte | Sorte wechseln (E5 → E10 → Diesel) |
+
+Ohne Einrichtung öffnet das Gerät den Hotspot `Spritmonitor-Setup` (Passwort steht auf dem Display).
 
 ## Bauen und flashen
+
 Voraussetzung: [PlatformIO](https://platformio.org/) (z. B. als VS-Code-Erweiterung).
 
 ```sh
-pio run -t upload     # kompilieren und flashen
-pio device monitor    # Debug-Ausgabe (Serial1, 115200 Baud)
+pio run -e reterminal_e1002 -t upload   # Release-Firmware
+pio run -e dev -t upload                # mit ArduinoOTA im Wartungsmodus
+pio device monitor                      # Debug-Ausgabe (Serial1, 115200 Baud)
 ```
 
 Vor dem Flashen das Gerät einschalten; schläft es, die grüne Taste drücken.
 
-Display-Bibliothek: [Seeed_GFX](https://github.com/Seeed-Studio/Seeed_GFX) (fester Commit vom master-Zweig, siehe `platformio.ini`), Display-Typ über `-DBOARD_SCREEN_COMBO=521` in `platformio.ini`.
+## Layout-Vorschau am PC
+
+`tools/preview/run.sh` rendert alle Bildschirme mit Beispieldaten als PNG nach `tools/preview/out/` und prüft Feiertage und Zeitplan.
+
+## Release
+
+1. `FW_VERSION` in `src/version.h` erhöhen
+2. `pio run -e reterminal_e1002`
+3. `python3 tools/make_release.py --repo benutzer/repo --notes "Was ist neu"`
+4. GitHub-Release mit Tag `vX.Y.Z` anlegen, `release/firmware.bin` und `release/manifest.json` anhängen
+
+## Aufbau
+
+- `src/ui/` – Layout und Logik ohne Hardware (läuft auch am PC): Zeichnen, Schriften, Feiertage, Zeitplan
+- `src/` – Geräte-Code: Hardware, WLAN, Datenquellen, Webportal, Updates
+- `tools/gen_fonts.py` – erzeugt die 1-Bit-Schriften aus Inter (`pip install pillow`)
+
+## Lizenzen
+
+- Schrift [Inter](https://rsms.me/inter/) – SIL Open Font License 1.1 (`tools/fonts/Inter-LICENSE.txt`)
+- [QR-Code-Generator](https://www.nayuki.io/page/qr-code-generator-library) von Project Nayuki – MIT
+- Preisdaten: Tankerkönig (MTS-K), CC BY 4.0 · Wetter: Open-Meteo.com, CC BY 4.0

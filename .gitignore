@@ -2,3 +2,7 @@
 .vscode/
 *.local
 secrets.h
+CLAUDE.md
+.DS_Store
+tools/preview/out/
+release/

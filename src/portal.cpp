@@ -1,0 +1,652 @@
+#include "portal.h"
+
+#include <ArduinoJson.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Update.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#ifdef DEV_ARDUINO_OTA
+#include <ArduinoOTA.h>
+#endif
+
+#include "app.h"
+#include "config.h"
+#include "hw.h"
+#include "net.h"
+#include "ota.h"
+#include "portal_html.h"
+#include "services.h"
+#include "store.h"
+#include "version.h"
+
+namespace portal {
+
+static const uint32_t AP_TIMEOUT_MS = 10 * 60 * 1000;     // Hotspot: 10 min ohne Verbindung
+static const uint32_t MAINT_TIMEOUT_MS = 15 * 60 * 1000;  // Wartungsmodus: 15 min
+static const IPAddress AP_IP(192, 168, 4, 1);
+
+static WebServer server(80);
+static DNSServer dns;
+static Mode mode;
+static bool apOn = false;
+static volatile uint32_t lastActivity = 0;
+static String adminToken;
+
+// ------------------------------------------------------------ Jobs (laufen in der Haupt-Task)
+
+enum Job { JOB_NONE, JOB_APPLY, JOB_FINISH, JOB_OTA, JOB_RESTART, JOB_GIFT };
+static volatile Job job = JOB_NONE;
+static bool jobNeedGeo = false, jobNeedConnect = false;
+static ota::Manifest manifest;
+
+// Status für die Webseite; geschützt, weil Server- und Haupt-Task darauf zugreifen
+static SemaphoreHandle_t lock;
+static char stState[8] = "idle";
+static char stMsg[200] = "";
+static char stPlace[64] = "";
+static char stDisplay[200] = "";
+
+static void setStatus(const char *state, const String &msg, const String &place = "", const String &display = "") {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  snprintf(stState, sizeof stState, "%s", state);
+  snprintf(stMsg, sizeof stMsg, "%s", msg.c_str());
+  snprintf(stPlace, sizeof stPlace, "%s", place.c_str());
+  snprintf(stDisplay, sizeof stDisplay, "%s", display.c_str());
+  xSemaphoreGive(lock);
+  LOG.printf("[portal] %s: %s\n", state, msg.c_str());
+}
+
+static bool isBusy() {
+  xSemaphoreTake(lock, portMAX_DELAY);
+  bool b = strcmp(stState, "busy") == 0;
+  xSemaphoreGive(lock);
+  return b || job != JOB_NONE;
+}
+
+// ------------------------------------------------------------ HTTP-Helfer
+
+static void touch() { lastActivity = millis(); }
+
+static void sendJson(JsonDocument &d, int code = 200) {
+  String out;
+  serializeJson(d, out);
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(code, "application/json", out);
+}
+
+static void sendErr(const String &e) {
+  JsonDocument d;
+  d["ok"] = false;
+  d["error"] = e;
+  sendJson(d);
+}
+
+static void sendOk() {
+  JsonDocument d;
+  d["ok"] = true;
+  sendJson(d);
+}
+
+static void handleRoot() {
+  touch();
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "text/html; charset=utf-8", PORTAL_HTML);
+}
+
+static void handleNotFound() {
+  touch();
+  if (apOn) {
+    // Captive Portal: alle fremden Adressen auf die Einrichtungsseite umleiten
+    server.sendHeader("Location", "http://192.168.4.1/", true);
+    server.send(302, "text/plain", "");
+  } else {
+    server.send(404, "text/plain", "Nicht gefunden");
+  }
+}
+
+static void handleConfig() {
+  touch();
+  JsonDocument d;
+  d["version"] = FW_VERSION;
+  d["mode"] = mode == MODE_GIFT ? "gift" : (mode == MODE_MAINT ? "maint" : "setup");
+  d["ssid"] = cfg.wifiSsid;
+  d["hasPass"] = cfg.wifiPass.length() > 0;
+  d["hasKey"] = cfg.apiKey.length() > 0;
+  d["location"] = cfg.location;
+  d["place"] = cfg.place;
+  d["geoOk"] = cfg.geoOk;
+  d["radius"] = cfg.radiusKm;
+  d["fuel"] = (int)cfg.fuel;
+  d["interval"] = cfg.intervalMin;
+  d["night"] = cfg.nightEnabled;
+  d["nightFrom"] = cfg.nightFrom;
+  d["nightTo"] = cfg.nightTo;
+  d["hasAdmin"] = cfg.adminHash.length() > 0;
+  d["repo"] = cfg.repo;
+  sendJson(d);
+}
+
+static void handleScan() {
+  touch();
+  if (server.hasArg("refresh") && WiFi.scanComplete() != WIFI_SCAN_RUNNING) {
+    WiFi.scanDelete();
+    WiFi.scanNetworks(true);
+  }
+  int n = WiFi.scanComplete();
+  JsonDocument d;
+  if (n == WIFI_SCAN_FAILED) {
+    WiFi.scanNetworks(true);
+    d["scanning"] = true;
+  } else if (n == WIFI_SCAN_RUNNING) {
+    d["scanning"] = true;
+  }
+  JsonArray list = d["list"].to<JsonArray>();
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (!s.length()) continue;
+    bool dup = false;
+    for (JsonObject o : list)
+      if (s == o["ssid"].as<const char *>()) dup = true;
+    if (dup) continue;
+    JsonObject o = list.add<JsonObject>();
+    o["ssid"] = s;
+    o["rssi"] = WiFi.RSSI(i);
+  }
+  sendJson(d);
+}
+
+static void handleSave() {
+  touch();
+  if (isBusy()) return sendErr("Bitte warten, das Display ist noch beschäftigt.");
+  String ssid = server.arg("ssid");
+  ssid.trim();
+  String pass = server.arg("pass");
+  if (!ssid.length()) return sendErr("Bitte ein WLAN auswählen.");
+  bool wifiChanged = ssid != cfg.wifiSsid || pass.length();
+  if (ssid != cfg.wifiSsid || pass.length()) {
+    cfg.wifiPass = pass;  // leeres Passwort bei neuem WLAN = offenes WLAN
+  }
+  cfg.wifiSsid = ssid;
+  jobNeedGeo = false;
+
+  if (!server.hasArg("simple")) {
+    String key = server.arg("key");
+    key.trim();
+    if (key.length()) {
+      if (key.length() != 36) return sendErr("Der API-Key hat nicht das richtige Format (36 Zeichen).");
+      cfg.apiKey = key;
+    }
+    String loc = server.arg("loc");
+    loc.trim();
+    if (!loc.length()) return sendErr("Bitte Postleitzahl oder Adresse eintragen.");
+    if (loc != cfg.location || !cfg.geoOk) {
+      cfg.location = loc;
+      cfg.geoOk = false;
+      jobNeedGeo = true;
+    }
+    int rad = server.arg("rad").toInt();
+    if (rad < 1 || rad > 25) return sendErr("Der Umkreis muss zwischen 1 und 25 km liegen.");
+    cfg.radiusKm = rad;
+    int fuel = server.arg("fuel").toInt();
+    cfg.fuel = (Fuel)(fuel >= 0 && fuel <= 2 ? fuel : 0);
+    int intv = server.arg("intv").toInt();
+    cfg.intervalMin = (intv == 15 || intv == 60) ? intv : 30;
+    cfg.nightEnabled = server.arg("night") == "1";
+    int nf = server.arg("nfrom").toInt(), nt = server.arg("nto").toInt();
+    if (nf >= 0 && nf < 1440) cfg.nightFrom = nf;
+    if (nt >= 0 && nt < 1440) cfg.nightTo = nt;
+    String repo = server.arg("repo");
+    repo.trim();
+    if (repo.length() && repo.indexOf('/') <= 0) return sendErr("GitHub-Repo bitte als benutzer/repo angeben.");
+    cfg.repo = repo;
+    String adm = server.arg("adm");
+    if (!cfg.adminHash.length() && adm.length()) {
+      if (adm.length() < 6) return sendErr("Das Admin-Passwort braucht mindestens 6 Zeichen.");
+      setAdminPassword(adm);
+    }
+  }
+  configSave();
+  jobNeedConnect = mode != MODE_MAINT || wifiChanged || WiFi.status() != WL_CONNECTED;
+  setStatus("busy", "Gespeichert. Verbinde mit „" + ssid + "“ …");
+  job = JOB_APPLY;
+  sendOk();
+}
+
+static void handleStatus() {
+  touch();
+  JsonDocument d;
+  xSemaphoreTake(lock, portMAX_DELAY);
+  d["state"] = stState;
+  d["message"] = stMsg;
+  d["place"] = stPlace;
+  d["display"] = stDisplay;
+  xSemaphoreGive(lock);
+  sendJson(d);
+}
+
+static void handleFinish() {
+  touch();
+  if (isBusy()) return sendErr("Bitte warten.");
+  if (!cfg.isConfigured()) return sendErr("Bitte zuerst alle Einstellungen speichern.");
+  job = JOB_FINISH;
+  sendOk();
+}
+
+static void handleOtaCheck() {
+  touch();
+  if (isBusy()) return sendErr("Bitte warten.");
+  if (WiFi.status() != WL_CONNECTED)
+    return sendErr("Keine Internetverbindung. Bitte zuerst das Heim-WLAN einrichten oder die Datei hochladen.");
+  manifest = ota::Manifest();
+  ota::checkManifest(cfg.effectiveRepo(), manifest);
+  if (!manifest.ok) return sendErr(manifest.error);
+  JsonDocument d;
+  d["ok"] = true;
+  d["version"] = manifest.version;
+  d["notes"] = manifest.notes;
+  d["newer"] = ota::compareVersions(manifest.version, FW_VERSION) > 0;
+  sendJson(d);
+}
+
+static void handleOtaInstall() {
+  touch();
+  if (isBusy()) return sendErr("Bitte warten.");
+  if (!manifest.ok) return sendErr("Bitte zuerst nach Updates suchen.");
+  String why;
+  if (!ota::powerOk(why)) return sendErr(why);
+  ota::progress = 0;
+  snprintf(ota::status, sizeof ota::status, "Starte …");
+  job = JOB_OTA;
+  sendOk();
+}
+
+static volatile bool otaDone = false, otaFailed = false;
+
+static void handleOtaProgress() {
+  touch();
+  JsonDocument d;
+  d["progress"] = (int)ota::progress;
+  d["status"] = (const char *)ota::status;
+  d["done"] = (bool)otaDone;
+  d["failed"] = (bool)otaFailed;
+  sendJson(d);
+}
+
+// Upload einer firmware.bin
+static String uploadError;
+static size_t uploadBytes = 0;
+
+static void handleUploadData() {
+  HTTPUpload &up = server.upload();
+  touch();
+  if (up.status == UPLOAD_FILE_START) {
+    uploadError = "";
+    uploadBytes = 0;
+    String why;
+    if (isBusy()) uploadError = "Bitte warten, das Display ist beschäftigt.";
+    else if (!ota::powerOk(why)) uploadError = why;
+    else {
+      size_t size = server.hasArg("size") ? (size_t)server.arg("size").toInt() : UPDATE_SIZE_UNKNOWN;
+      if (!Update.begin(size ? size : UPDATE_SIZE_UNKNOWN))
+        uploadError = "Die Datei ist zu groß für den Update-Speicher.";
+    }
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (uploadError.length()) return;
+    if (uploadBytes == 0) {
+      // ESP-Image-Header: Magic 0xE9, Chip-ID an Offset 12 (ESP32-S3 = 9)
+      if (up.currentSize < 16 || up.buf[0] != 0xE9) {
+        uploadError = "Das ist keine gültige Firmware-Datei.";
+        Update.abort();
+        return;
+      }
+      uint16_t chip = up.buf[12] | (up.buf[13] << 8);
+      if (chip != 9) {
+        uploadError = "Die Firmware ist nicht für dieses Gerät (ESP32-S3).";
+        Update.abort();
+        return;
+      }
+    }
+    if (Update.write(up.buf, up.currentSize) != up.currentSize) {
+      uploadError = String("Schreibfehler: ") + Update.errorString();
+      Update.abort();
+      return;
+    }
+    uploadBytes += up.currentSize;
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (uploadError.length()) return;
+    if (!Update.end(true)) uploadError = String("Installation fehlgeschlagen: ") + Update.errorString();
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    Update.abort();
+    uploadError = "Hochladen abgebrochen.";
+  }
+}
+
+static void handleUploadDone() {
+  touch();
+  if (uploadError.length() || uploadBytes == 0) return sendErr(uploadError.length() ? uploadError : "Keine Datei empfangen.");
+  sendOk();
+  job = JOB_RESTART;
+}
+
+static uint32_t loginFails = 0, loginBlockedUntil = 0;
+
+static void handleLogin() {
+  touch();
+  if (millis() < loginBlockedUntil) return sendErr("Zu viele Fehlversuche. Bitte 5 Minuten warten.");
+  if (!checkAdminPassword(server.arg("pw"))) {
+    delay(800);
+    if (++loginFails >= 5) {
+      loginBlockedUntil = millis() + 5 * 60 * 1000;
+      loginFails = 0;
+    }
+    return sendErr("Falsches Passwort.");
+  }
+  loginFails = 0;
+  char tok[33];
+  for (int i = 0; i < 32; i++) tok[i] = "0123456789abcdef"[esp_random() & 15];
+  tok[32] = 0;
+  adminToken = tok;
+  JsonDocument d;
+  d["ok"] = true;
+  d["token"] = adminToken;
+  d["g1"] = cfg.giftLine1;
+  d["g2"] = cfg.giftLine2;
+  d["apSsid"] = cfg.apSsid;
+  d["apPass"] = cfg.apPass;
+  sendJson(d);
+}
+
+static bool tokenOk() { return adminToken.length() && server.arg("token") == adminToken; }
+
+static String saveGiftTexts() {
+  String g1 = server.arg("g1"), g2 = server.arg("g2"), ap = server.arg("apssid"), pw = server.arg("appass");
+  g1.trim();
+  g2.trim();
+  ap.trim();
+  if (!ap.length() || ap.length() > 32) return "Der WLAN-Name muss 1 bis 32 Zeichen haben.";
+  if (pw.length() < 8 || pw.length() > 63) return "Das WLAN-Passwort braucht 8 bis 63 Zeichen (WPA2).";
+  cfg.giftLine1 = g1.length() ? g1 : DEFAULT_GIFT_LINE1;
+  cfg.giftLine2 = g2.length() ? g2 : DEFAULT_GIFT_LINE2;
+  cfg.apSsid = ap;
+  cfg.apPass = pw;
+  configSave();
+  return "";
+}
+
+static void handleGiftTexts() {
+  touch();
+  if (!tokenOk()) return sendErr("Bitte zuerst entsperren.");
+  String e = saveGiftTexts();
+  if (e.length()) return sendErr(e);
+  sendOk();
+}
+
+static void handleGiftActivate() {
+  touch();
+  if (!tokenOk()) return sendErr("Bitte zuerst entsperren.");
+  if (isBusy()) return sendErr("Bitte warten.");
+  String w = server.arg("word");
+  w.trim();
+  if (w != "GESCHENK") return sendErr("Bitte das Wort GESCHENK in Großbuchstaben eintippen.");
+  if (server.arg("chk") != "1") return sendErr("Bitte das Kästchen anhaken.");
+  if (!cfg.geoOk) return sendErr("Bitte zuerst den Ort einrichten und speichern.");
+  String e = saveGiftTexts();
+  if (e.length()) return sendErr(e);
+  setStatus("busy", "Warte auf die grüne Taste …");
+  job = JOB_GIFT;
+  sendOk();
+}
+
+// ------------------------------------------------------------ Server-Task
+
+static void serverTask(void *) {
+  for (;;) {
+    if (apOn) dns.processNextRequest();
+    server.handleClient();
+#ifdef DEV_ARDUINO_OTA
+    if (mode == MODE_MAINT) ArduinoOTA.handle();
+#endif
+    vTaskDelay(pdMS_TO_TICKS(2));
+  }
+}
+
+static void startServer() {
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/api/config", HTTP_GET, handleConfig);
+  server.on("/api/scan", HTTP_GET, handleScan);
+  server.on("/api/save", HTTP_POST, handleSave);
+  server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/finish", HTTP_POST, handleFinish);
+  server.on("/api/ota/check", HTTP_POST, handleOtaCheck);
+  server.on("/api/ota/install", HTTP_POST, handleOtaInstall);
+  server.on("/api/ota/progress", HTTP_GET, handleOtaProgress);
+  server.on("/api/ota/upload", HTTP_POST, handleUploadDone, handleUploadData);
+  server.on("/api/admin/login", HTTP_POST, handleLogin);
+  server.on("/api/gift/texts", HTTP_POST, handleGiftTexts);
+  server.on("/api/gift/activate", HTTP_POST, handleGiftActivate);
+  server.onNotFound(handleNotFound);
+  server.begin();
+  xTaskCreatePinnedToCore(serverTask, "portal", 8192, nullptr, 2, nullptr, 0);
+}
+
+static void startAp() {
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAPConfig(AP_IP, AP_IP, IPAddress(255, 255, 255, 0));
+  WiFi.softAP(cfg.apSsid.c_str(), cfg.apPass.c_str());
+  dns.setErrorReplyCode(DNSReplyCode::NoError);
+  dns.start(53, "*", AP_IP);
+  apOn = true;
+  WiFi.scanNetworks(true);
+  LOG.printf("[portal] Hotspot „%s“ aktiv\n", cfg.apSsid.c_str());
+}
+
+// ------------------------------------------------------------ Jobs
+
+static void doApply() {
+  if (jobNeedConnect) {
+    setStatus("busy", "Verbinde mit „" + cfg.wifiSsid + "“ …");
+    if (!net::connect(cfg.wifiSsid, cfg.wifiPass, 20000, apOn)) {
+      setStatus("fail", "Verbindung zu „" + cfg.wifiSsid +
+                            "“ fehlgeschlagen. Passwort falsch? Bitte noch einmal versuchen.");
+      return;
+    }
+  }
+  net::syncTime(true);
+  if (cfg.deviceOffset < 0) {
+    cfg.deviceOffset = esp_random() % 60;
+    configSave();
+  }
+  svc::GeoResult geo;
+  if (jobNeedGeo || !cfg.geoOk) {
+    setStatus("busy", "Suche den Ort „" + cfg.location + "“ …");
+    svc::geocode(cfg.location, geo);
+    if (!geo.ok) {
+      setStatus("fail", geo.error);
+      return;
+    }
+    cfg.lat = geo.lat;
+    cfg.lon = geo.lon;
+    cfg.place = geo.place;
+    cfg.geoOk = true;
+    configSave();
+  }
+  String msg;
+  if (cfg.apiKey.length()) {
+    setStatus("busy", "Prüfe den API-Key und lade Preise …");
+    static svc::PriceResult r;
+    r = svc::PriceResult();
+    time_t now = time(nullptr);
+    store.lastAttempt = now;
+    svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, r);
+    if (r.err == ERR_KEY) {
+      setStatus("fail", "Der Tankerkönig-API-Key wurde abgelehnt. Bitte prüfen (oder das Feld leer lassen).");
+      storeSave();
+      return;
+    }
+    if (r.err != ERR_NONE) {
+      setStatus("fail", "Preise konnten nicht geladen werden: " + r.message);
+      storeSave();
+      return;
+    }
+    // Ergebnis übernehmen, damit der erste Zyklus nicht sofort erneut abfragt
+    store.nPrev = 0;
+    store.nStations = r.n;
+    memcpy(store.st, r.st, sizeof(StationRec) * r.n);
+    memcpy(store.stats, r.stats, sizeof store.stats);
+    store.fetched = now;
+    store.lastError = ERR_NONE;
+    store.errorMsg[0] = 0;
+    storeSave();
+    msg = "Verbunden mit „" + cfg.wifiSsid + "“. " + String(r.stats[cfg.fuel].nOpen) +
+          " geöffnete Tankstellen im Umkreis gefunden.";
+  } else {
+    msg = "Verbunden mit „" + cfg.wifiSsid +
+          "“. Ohne Tankerkönig-API-Key werden keine Preise angezeigt. Er lässt sich jederzeit nachtragen.";
+  }
+  String display = geo.ok ? geo.display : "";
+  if (mode == MODE_GIFT) {
+    cfg.giftMode = false;
+    configSave();
+    setStatus("done", "Verbunden! Das Display aktualisiert sich jetzt, das dauert ca. 30 Sekunden. "
+                      "Das Handy kann sich wieder mit dem eigenen WLAN verbinden.");
+    delay(4000);  // Webseite noch die Antwort abholen lassen
+    server.stop();
+    dns.stop();
+    WiFi.softAPdisconnect(true);
+    apOn = false;
+    app::drawMessage("Verbunden!", "Die ersten Preise werden geladen …", "");
+    app::runCycle(true);
+  }
+  setStatus("ok", msg, cfg.place, display);
+}
+
+static void doGiftConfirm() {
+  app::drawGiftConfirm();
+  uint32_t t0 = millis();
+  bool pressed = false;
+  while (millis() - t0 < 30000) {
+    hw::led(((millis() - t0) / 250) % 2 == 0);
+    if (hw::key0Pressed()) {
+      delay(30);
+      if (hw::key0Pressed()) {
+        pressed = true;
+        break;
+      }
+    }
+    delay(10);
+  }
+  hw::led(false);
+  if (!pressed) {
+    setStatus("fail", "Abgebrochen – die grüne Taste wurde nicht gedrückt. Es wurde nichts gelöscht.");
+    if (mode == MODE_MAINT) app::drawMaintenanceScreen(WiFi.localIP().toString(), 15);
+    else app::drawSetupScreen("Einrichtung", "Geschenkmodus abgebrochen.");
+    return;
+  }
+  setStatus("done", "Geschenkmodus aktiviert. Das Display zeigt jetzt den Weihnachtsbildschirm und schläft.");
+  delay(3000);
+  server.stop();
+  dns.stop();
+  app::activateGiftMode();
+}
+
+[[noreturn]] static void leave() {
+  server.stop();
+  dns.stop();
+  if (apOn) WiFi.softAPdisconnect(true);
+  apOn = false;
+  bool online = WiFi.status() == WL_CONNECTED;
+  app::runCycle(online);
+}
+
+void run(Mode m, const char *reason) {
+  lock = xSemaphoreCreateMutex();
+  mode = m;
+  net::setTimezone();
+
+  if (mode == MODE_MAINT) {
+    if (!net::connect(cfg.wifiSsid, cfg.wifiPass, 15000, false)) {
+      LOG.println("[portal] Heim-WLAN nicht erreichbar, starte Hotspot");
+      mode = MODE_SETUP;
+      reason = "Das Heim-WLAN ist nicht erreichbar. Bitte WLAN-Daten prüfen.";
+    }
+  }
+  if (mode == MODE_MAINT) {
+    net::syncTime(true);
+    MDNS.begin(MDNS_NAME);
+    MDNS.addService("http", "tcp", 80);
+#ifdef DEV_ARDUINO_OTA
+    ArduinoOTA.setHostname(MDNS_NAME);
+    ArduinoOTA.setMdnsEnabled(false);
+    ArduinoOTA.begin();
+#endif
+  } else {
+    startAp();
+  }
+  startServer();
+  touch();
+
+  // Bildschirm erst nach dem Start von Hotspot/Server zeichnen (dauert ~30 s)
+  if (mode == MODE_MAINT) {
+    app::drawMaintenanceScreen(WiFi.localIP().toString(), MAINT_TIMEOUT_MS / 60000);
+  } else if (mode == MODE_GIFT) {
+    static char r[96];
+    snprintf(r, sizeof r, "QR-Code scannen oder WLAN „%s“ wählen.", cfg.apSsid.c_str());
+    app::drawSetupScreen("Einrichtungs-WLAN ist an", r, true);
+  } else {
+    app::drawSetupScreen("Einrichtung", reason ? reason : "");
+  }
+  touch();
+
+  for (;;) {
+    Job j = job;
+    if (j != JOB_NONE) {
+      touch();
+      switch (j) {
+        case JOB_APPLY: doApply(); break;
+        case JOB_FINISH: leave();
+        case JOB_OTA: {
+          otaDone = false;
+          otaFailed = false;
+          if (ota::installFromUrl(manifest.url, manifest.sha256)) {
+            otaDone = true;
+            delay(3000);
+            ESP.restart();
+          }
+          otaFailed = true;
+          break;
+        }
+        case JOB_RESTART:
+          delay(1500);
+          ESP.restart();
+          break;
+        case JOB_GIFT: doGiftConfirm(); break;
+        default: break;
+      }
+      job = JOB_NONE;
+    }
+
+    uint32_t idle = millis() - lastActivity;
+    if (apOn && WiFi.softAPgetStationNum() > 0) {
+      // Handy ist mit dem Hotspot verbunden
+      if (idle > 60000) touch();
+    }
+    uint32_t limit = mode == MODE_MAINT ? MAINT_TIMEOUT_MS : AP_TIMEOUT_MS;
+    if (idle > limit) {
+      LOG.println("[portal] Zeit abgelaufen");
+      server.stop();
+      dns.stop();
+      if (mode == MODE_GIFT) {
+        WiFi.mode(WIFI_OFF);
+        app::showGiftAndSleep();
+      }
+      if (cfg.isConfigured()) leave();
+      WiFi.mode(WIFI_OFF);
+      hw::deepSleep(0, hw::WAKE_KEY0);
+    }
+    delay(20);
+  }
+}
+
+}  // namespace portal

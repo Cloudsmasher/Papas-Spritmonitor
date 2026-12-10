@@ -1,0 +1,258 @@
+#include "services.h"
+
+#include <ArduinoJson.h>
+
+#include <algorithm>
+#include <vector>
+
+#include "hw.h"
+#include "net.h"
+#include "ui/calendar.h"
+
+namespace svc {
+
+// Texte wie "GROSSENHAINER STR." in "Großenhainer Str." umwandeln (nur bei reiner Großschreibung)
+static String prettify(const String &in) {
+  bool hasLower = false, hasUpper = false;
+  for (size_t i = 0; i < in.length(); i++) {
+    char c = in[i];
+    if (c >= 'a' && c <= 'z') hasLower = true;
+    if (c >= 'A' && c <= 'Z') hasUpper = true;
+  }
+  String s = in;
+  s.trim();
+  if (hasLower || !hasUpper) return s;
+  String o;
+  bool start = true;
+  for (size_t i = 0; i < s.length(); i++) {
+    uint8_t c = s[i];
+    // UTF-8 Umlaute ÄÖÜ → äöü (0xC3 0x84/0x96/0x9C → 0xA4/0xB6/0xBC)
+    if (c == 0xC3 && i + 1 < s.length()) {
+      uint8_t d = s[i + 1];
+      if (!start && (d == 0x84 || d == 0x96 || d == 0x9C)) d += 0x20;
+      o += (char)c;
+      o += (char)d;
+      i++;
+      start = false;
+      continue;
+    }
+    if (isalpha(c)) {
+      o += start ? (char)toupper(c) : (char)tolower(c);
+      start = false;
+    } else {
+      o += (char)c;
+      start = (c == ' ' || c == '-' || c == '/' || c == '(' || c == '.');
+    }
+  }
+  o.replace("Strasse", "Straße");
+  o.replace("strasse", "straße");
+  return o;
+}
+
+static void copyStr(char *dst, size_t n, const String &s) {
+  strncpy(dst, s.c_str(), n - 1);
+  dst[n - 1] = 0;
+}
+
+static float priceOf(JsonVariantConst v) {
+  if (v.is<float>() || v.is<int>()) return v.as<float>();
+  return 0;  // false / null = kein Preis
+}
+
+void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, PriceResult &r) {
+  char url[256];
+  snprintf(url, sizeof url,
+           "https://creativecommons.tankerkoenig.de/json/list.php?lat=%.5f&lng=%.5f&rad=%d&type=all&apikey=%s", lat,
+           lon, radiusKm, net::urlEncode(apiKey).c_str());
+  String body;
+  int code = net::httpsGet(url, body, 96 * 1024);
+  LOG.printf("[tk] HTTP %d, %u Bytes\n", code, (unsigned)body.length());
+  if (code <= 0) {
+    r.err = ERR_NET;
+    r.message = "Tankerkönig nicht erreichbar";
+    return;
+  }
+  JsonDocument filter;
+  filter["ok"] = true;
+  filter["message"] = true;
+  JsonObject f = filter["stations"][0].to<JsonObject>();
+  for (const char *k : {"id", "name", "brand", "street", "houseNumber", "dist", "e5", "e10", "diesel", "isOpen"})
+    f[k] = true;
+  JsonDocument doc;
+  DeserializationError e = deserializeJson(doc, body, DeserializationOption::Filter(filter));
+  if (e) {
+    r.err = ERR_API;
+    r.message = code == 200 ? "Antwort nicht lesbar" : "API-Fehler (HTTP " + String(code) + ")";
+    return;
+  }
+  if (!doc["ok"].as<bool>()) {
+    String msg = doc["message"] | "";
+    LOG.printf("[tk] Fehler: %s\n", msg.c_str());
+    String low = msg;
+    low.toLowerCase();
+    if (low.indexOf("apikey") >= 0 || low.indexOf("api-key") >= 0 || code == 401 || code == 403) {
+      r.err = ERR_KEY;
+      r.message = "API-Key ungültig";
+    } else {
+      r.err = ERR_API;
+      r.message = msg.length() ? msg.substring(0, 44) : "API-Fehler";
+    }
+    return;
+  }
+
+  struct Tmp {
+    JsonObjectConst o;
+    float p[3];
+    bool open;
+    float dist;
+  };
+  std::vector<Tmp> all;
+  for (JsonObjectConst s : doc["stations"].as<JsonArrayConst>()) {
+    Tmp t;
+    t.o = s;
+    t.p[0] = priceOf(s["e5"]);
+    t.p[1] = priceOf(s["e10"]);
+    t.p[2] = priceOf(s["diesel"]);
+    t.open = s["isOpen"] | false;
+    t.dist = s["dist"] | 0.0f;
+    all.push_back(t);
+  }
+  // Statistik je Sorte über alle geöffneten Stationen mit Preis
+  for (int fu = 0; fu < 3; fu++) {
+    FuelStats &st = r.stats[fu];
+    st = {};
+    double sum = 0;
+    for (auto &t : all) {
+      if (!t.open || t.p[fu] <= 0) continue;
+      if (st.nOpen == 0 || t.p[fu] < st.minP) st.minP = t.p[fu];
+      if (t.p[fu] > st.maxP) st.maxP = t.p[fu];
+      sum += t.p[fu];
+      st.nOpen++;
+    }
+    st.avg = st.nOpen ? (float)(sum / st.nOpen) : 0;
+  }
+  // je Sorte die 4 günstigsten (plus Reserve) übernehmen
+  std::vector<int> chosen;
+  for (int fu = 0; fu < 3; fu++) {
+    std::vector<int> idx;
+    for (int i = 0; i < (int)all.size(); i++)
+      if (all[i].open && all[i].p[fu] > 0) idx.push_back(i);
+    std::sort(idx.begin(), idx.end(), [&](int a, int b) {
+      if (all[a].p[fu] != all[b].p[fu]) return all[a].p[fu] < all[b].p[fu];
+      return all[a].dist < all[b].dist;
+    });
+    for (int k = 0; k < (int)idx.size() && k < 4; k++)
+      if (std::find(chosen.begin(), chosen.end(), idx[k]) == chosen.end()) chosen.push_back(idx[k]);
+  }
+  r.n = 0;
+  for (int i : chosen) {
+    if (r.n >= MAX_STATIONS) break;
+    StationRec &d = r.st[r.n++];
+    memset(&d, 0, sizeof d);
+    JsonObjectConst s = all[i].o;
+    copyStr(d.id, sizeof d.id, s["id"] | "");
+    String brand = s["brand"] | "";
+    brand.trim();
+    String title = brand.length() ? brand : prettify(s["name"] | "");
+    copyStr(d.title, sizeof d.title, title);
+    String street = prettify(s["street"] | "");
+    String hn = s["houseNumber"] | "";
+    hn.trim();
+    if (hn.length()) street += " " + hn;
+    copyStr(d.street, sizeof d.street, street);
+    d.dist = all[i].dist;
+    for (int fu = 0; fu < 3; fu++) d.price[fu] = all[i].p[fu];
+    d.open = all[i].open;
+  }
+  LOG.printf("[tk] %u Stationen, %d übernommen\n", (unsigned)all.size(), r.n);
+}
+
+static void hm(const char *iso, uint8_t &h, uint8_t &m) {
+  // "2026-12-18T08:05"
+  const char *t = strchr(iso, 'T');
+  if (t) {
+    h = atoi(t + 1);
+    m = atoi(t + 4);
+  }
+}
+
+bool fetchWeather(float lat, float lon, WeatherCache &w) {
+  char url[400];
+  snprintf(url, sizeof url,
+           "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
+           "&current=temperature_2m,weather_code,is_day"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
+           "&timezone=Europe%%2FBerlin&forecast_days=4",
+           lat, lon);
+  String body;
+  int code = net::httpsGet(url, body, 16 * 1024);
+  LOG.printf("[wx] HTTP %d, %u Bytes\n", code, (unsigned)body.length());
+  if (code != 200) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+  JsonObjectConst cur = doc["current"];
+  JsonObjectConst d = doc["daily"];
+  if (cur.isNull() || d.isNull()) return false;
+  w.tempNow = cur["temperature_2m"] | 0.0f;
+  w.codeNow = cur["weather_code"] | 0;
+  w.isDay = (cur["is_day"] | 1) == 1;
+  w.tmin = d["temperature_2m_min"][0] | 0.0f;
+  w.tmax = d["temperature_2m_max"][0] | 0.0f;
+  w.rainProb = d["precipitation_probability_max"][0] | 0;
+  hm(d["sunrise"][0] | "", w.sunriseH, w.sunriseM);
+  hm(d["sunset"][0] | "", w.sunsetH, w.sunsetM);
+  for (int i = 0; i < 3; i++) {
+    const char *date = d["time"][i + 1] | "2026-01-01";
+    int y = atoi(date), m = atoi(date + 5), dd = atoi(date + 8);
+    w.fcWday[i] = cal::weekday(y, m, dd);
+    w.fcCode[i] = d["weather_code"][i + 1] | 0;
+    w.fcMin[i] = d["temperature_2m_min"][i + 1] | 0.0f;
+    w.fcMax[i] = d["temperature_2m_max"][i + 1] | 0.0f;
+  }
+  w.fetched = time(nullptr);
+  return true;
+}
+
+void geocode(const String &query, GeoResult &r) {
+  String q = query;
+  q.trim();
+  bool plzOnly = q.length() == 5;
+  for (size_t i = 0; i < q.length() && plzOnly; i++)
+    if (!isdigit((uint8_t)q[i])) plzOnly = false;
+  String url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&addressdetails=1&countrycodes=de"
+               "&accept-language=de";
+  if (plzOnly) url += "&postalcode=" + q;
+  else url += "&q=" + net::urlEncode(q);
+  String body;
+  int code = net::httpsGet(url, body, 16 * 1024);
+  LOG.printf("[geo] HTTP %d\n", code);
+  if (code != 200) {
+    r.error = code <= 0 ? "Keine Internetverbindung" : "Ortssuche fehlgeschlagen (HTTP " + String(code) + ")";
+    return;
+  }
+  JsonDocument doc;
+  if (deserializeJson(doc, body) || !doc.is<JsonArray>() || doc.as<JsonArray>().size() == 0) {
+    r.error = "Ort nicht gefunden. Bitte PLZ oder Adresse prüfen.";
+    return;
+  }
+  JsonObjectConst h = doc[0];
+  r.lat = atof(h["lat"] | "0");
+  r.lon = atof(h["lon"] | "0");
+  JsonObjectConst a = h["address"];
+  String city;
+  for (const char *k : {"city", "town", "village", "municipality", "suburb", "county"}) {
+    if (a[k].is<const char *>()) {
+      city = a[k].as<const char *>();
+      break;
+    }
+  }
+  String plz = a["postcode"] | "";
+  if (plzOnly) plz = q;
+  r.place = plz.length() ? plz + " " + city : city;
+  r.place.trim();
+  r.display = h["display_name"] | "";
+  r.ok = r.lat != 0 && r.lon != 0;
+  if (!r.ok) r.error = "Ort nicht gefunden";
+}
+
+}  // namespace svc

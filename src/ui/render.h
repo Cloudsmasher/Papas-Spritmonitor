@@ -1,0 +1,22 @@
+// Alle Bildschirme des Spritmonitors (800×480, nur die 6 Panelfarben)
+#pragma once
+#include "canvas.h"
+#include "model.h"
+
+namespace ui {
+void renderMain(Canvas &c, const MainView &v);
+void renderSetup(Canvas &c, const SetupView &v);
+void renderGift(Canvas &c, const GiftView &v);
+void renderMaintenance(Canvas &c, const MaintenanceView &v);
+void renderGiftConfirm(Canvas &c);
+// Einfache Meldung: großer Titel und bis zu zwei Zeilen Text
+void renderMessage(Canvas &c, const char *title, const char *line1, const char *line2);
+
+// Hilfsfunktionen (auch für Tests)
+void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay);
+const char *weatherText(int code, bool isDay);
+// Zeichnet einen QR-Code mit Modulgröße so, dass er in size×size passt. Gibt die echte Größe zurück.
+int drawQR(Canvas &c, int x, int y, int size, const char *text);
+// Baut den WLAN-QR-Text "WIFI:T:WPA;S:<ssid>;P:<pw>;;" mit maskierten Sonderzeichen
+void wifiQrText(const char *ssid, const char *pw, char *out, int outSize);
+}  // namespace ui

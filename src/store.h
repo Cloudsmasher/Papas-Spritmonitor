@@ -1,0 +1,73 @@
+// Laufzeitdaten, die zwischen den Aufwachvorgängen erhalten bleiben:
+// letzte Preisabfrage, Vorwerte für Trendpfeile, Tagestief, Wetter, Fehlerzustand.
+// Liegen als ein Blob im NVS (übersteht auch einen leeren Akku).
+#pragma once
+#include <Arduino.h>
+
+#include "ui/model.h"
+
+static const int MAX_STATIONS = 12;
+
+struct StationRec {
+  char id[37];
+  char title[32];   // Marke, sonst Name
+  char street[40];
+  float dist;
+  float price[3];   // E5, E10, Diesel (0 = kein Preis)
+  bool open;
+};
+
+struct FuelStats {
+  uint16_t nOpen;
+  float avg, minP, maxP;
+};
+
+struct PrevPrice {
+  char id[37];
+  float price[3];
+};
+
+struct DayLow {
+  int32_t day;  // Tage seit 1970 (lokal), 0 = leer
+  float price;
+  uint8_t hour, min;
+  char name[32];
+};
+
+struct WeatherCache {
+  int64_t fetched;  // UTC-Epoche, 0 = nie
+  float tempNow;
+  int16_t codeNow;
+  bool isDay;
+  float tmin, tmax;
+  int16_t rainProb;
+  int16_t fcCode[3];
+  int8_t fcWday[3];
+  float fcMin[3], fcMax[3];
+  uint8_t sunriseH, sunriseM, sunsetH, sunsetM;
+};
+
+enum ErrorKind : uint8_t { ERR_NONE = 0, ERR_WIFI, ERR_API, ERR_KEY, ERR_NET };
+
+struct Store {
+  uint32_t magic;
+  int64_t fetched;  // UTC-Epoche der letzten erfolgreichen Preisabfrage, 0 = nie
+  uint8_t nStations;
+  StationRec st[MAX_STATIONS];
+  FuelStats stats[3];
+  uint8_t nPrev;
+  PrevPrice prev[MAX_STATIONS];
+  DayLow low[3];
+  WeatherCache wx;
+  ErrorKind lastError;
+  char errorMsg[48];
+  int64_t lastAttempt;  // UTC-Epoche des letzten Abrufversuchs bei Tankerkönig
+  int64_t nextWake;     // UTC-Epoche
+  int8_t validated;     // OTA: Firmware hat sich schon als gültig markiert
+};
+
+extern Store store;
+
+void storeLoad();
+void storeSave();
+void storeClearHistory();  // Trend, Tagestief, Fehler (für Geschenkmodus)

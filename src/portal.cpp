@@ -6,9 +6,7 @@
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
-#ifdef DEV_ARDUINO_OTA
 #include <ArduinoOTA.h>
-#endif
 
 #include "app.h"
 #include "config.h"
@@ -124,6 +122,26 @@ static void handleConfig() {
   d["nightTo"] = cfg.nightTo;
   d["hasAdmin"] = cfg.adminHash.length() > 0;
   d["repo"] = cfg.repo;
+  d["cz"] = cfg.czEnabled;
+  {
+    const OnoCache &o = store.ono;
+    auto eur = [](float p) {
+      String s = String(p, 3);
+      s.replace(".", ",");
+      return s + " €";
+    };
+    String st;
+    if (o.status[0]) st = o.status;
+    else if (o.fetched) {
+      struct tm t;
+      time_t f = (time_t)o.fetched;
+      localtime_r(&f, &t);
+      char when[24];
+      snprintf(when, sizeof when, "%02d.%02d. %02d:%02d", t.tm_mday, t.tm_mon + 1, t.tm_hour, t.tm_min);
+      st = String("Zuletzt ") + when + ": Natural 95 " + eur(o.natural95) + ", Diesel " + eur(o.diesel);
+    } else st = "Noch nicht abgerufen";
+    d["onoStatus"] = st;
+  }
   sendJson(d);
 }
 
@@ -193,6 +211,7 @@ static void handleSave() {
     int intv = server.arg("intv").toInt();
     cfg.intervalMin = (intv == 15 || intv == 60) ? intv : 30;
     cfg.nightEnabled = server.arg("night") == "1";
+    cfg.czEnabled = server.arg("cz") == "1";
     int nf = server.arg("nfrom").toInt(), nt = server.arg("nto").toInt();
     if (nf >= 0 && nf < 1440) cfg.nightFrom = nf;
     if (nt >= 0 && nt < 1440) cfg.nightTo = nt;
@@ -404,9 +423,7 @@ static void serverTask(void *) {
   for (;;) {
     if (apOn) dns.processNextRequest();
     server.handleClient();
-#ifdef DEV_ARDUINO_OTA
     if (mode == MODE_MAINT) ArduinoOTA.handle();
-#endif
     vTaskDelay(pdMS_TO_TICKS(2));
   }
 }
@@ -505,6 +522,11 @@ static void doApply() {
     msg = "Verbunden mit „" + cfg.wifiSsid +
           "“. Ohne Tankerkönig-API-Key werden keine Preise angezeigt. Er lässt sich jederzeit nachtragen.";
   }
+  if (cfg.czEnabled) {
+    setStatus("busy", "Lade Vergleichspreis aus Tschechien …");
+    app::maybeFetchOno(time(nullptr), true);
+    storeSave();
+  }
   String display = geo.ok ? geo.display : "";
   if (mode == MODE_GIFT) {
     cfg.giftMode = false;
@@ -576,11 +598,10 @@ void run(Mode m, const char *reason) {
     net::syncTime(true);
     MDNS.begin(MDNS_NAME);
     MDNS.addService("http", "tcp", 80);
-#ifdef DEV_ARDUINO_OTA
+    // Update per PlatformIO im Heim-WLAN (ohne Passwort, nur im Wartungsmodus)
     ArduinoOTA.setHostname(MDNS_NAME);
     ArduinoOTA.setMdnsEnabled(false);
     ArduinoOTA.begin();
-#endif
   } else {
     startAp();
   }

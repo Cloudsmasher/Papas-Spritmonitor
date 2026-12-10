@@ -19,6 +19,9 @@ void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, Price
 
 bool fetchWeather(float lat, float lon, WeatherCache &w);
 
+// Tank ONO (Tschechien): Preisliste abrufen und Natural 95 / Diesel in EUR lesen
+bool fetchOno(OnoCache &o);
+
 struct GeoResult {
   bool ok = false;
   float lat = 0, lon = 0;

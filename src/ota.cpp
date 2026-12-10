@@ -74,7 +74,7 @@ bool installFromUrl(const String &url, const String &sha256) {
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(15000);
-  http.setUserAgent(USER_AGENT);
+  http.setUserAgent(API_USER_AGENT);
   if (!http.begin(client, url)) {
     setStatus("Download-Adresse ungültig");
     return false;

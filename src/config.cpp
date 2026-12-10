@@ -35,6 +35,7 @@ void configLoad() {
   cfg.apSsid = prefs.getString("apssid", DEFAULT_AP_SSID);
   cfg.apPass = prefs.getString("appass", DEFAULT_AP_PASS);
   cfg.repo = prefs.getString("repo", "");
+  cfg.czEnabled = prefs.getBool("cz", true);
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
   prefs.end();
@@ -69,6 +70,7 @@ void configSave() {
   prefs.putString("apssid", cfg.apSsid);
   prefs.putString("appass", cfg.apPass);
   prefs.putString("repo", cfg.repo);
+  prefs.putBool("cz", cfg.czEnabled);
   prefs.putShort("doff", cfg.deviceOffset);
   prefs.putString("lastver", cfg.lastVersion);
   prefs.end();

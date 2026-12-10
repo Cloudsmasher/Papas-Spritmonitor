@@ -22,6 +22,7 @@ extern const Font B22;
 extern const Font B28;
 extern const Font B46;
 extern const Font N24;
+extern const Font N32;
 extern const Font N34;
 extern const Font N44;
 }  // namespace fonts

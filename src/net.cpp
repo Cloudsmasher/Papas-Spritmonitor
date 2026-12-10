@@ -107,15 +107,21 @@ bool syncTime(bool online) {
   return false;
 }
 
-int httpsGet(const String &url, String &body, size_t maxLen) {
+int httpsGet(const String &url, String &body, size_t maxLen, bool asBrowser) {
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(12000);
   http.setConnectTimeout(8000);
-  http.setUserAgent(USER_AGENT);
   if (!http.begin(client, url)) return -100;
+  if (asBrowser) {
+    http.setUserAgent(BROWSER_USER_AGENT);
+    http.addHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+    http.addHeader("Accept-Language", "de-DE,de;q=0.9,en;q=0.8");
+  } else {
+    http.setUserAgent(API_USER_AGENT);
+  }
   int code = http.GET();
   if (code > 0) {
     body = http.getString();

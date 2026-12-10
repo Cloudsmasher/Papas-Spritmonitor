@@ -8,6 +8,7 @@
 #include "hw.h"
 #include "net.h"
 #include "ui/calendar.h"
+#include "ui/ono.h"
 
 namespace svc {
 
@@ -210,6 +211,30 @@ bool fetchWeather(float lat, float lon, WeatherCache &w) {
     w.fcMax[i] = d["temperature_2m_max"][i + 1] | 0.0f;
   }
   w.fetched = time(nullptr);
+  return true;
+}
+
+bool fetchOno(OnoCache &o) {
+  String body;
+  int code = net::httpsGet("https://m.tank-ono.cz/de/index.php?page=cenik", body, 32 * 1024, true);
+  LOG.printf("[ono] HTTP %d, %u Bytes\n", code, (unsigned)body.length());
+  if (code != 200) {
+    snprintf(o.status, sizeof o.status, "Tank ONO: nicht erreichbar (%d)", code);
+    return false;
+  }
+  float n95 = 0, dsl = 0;
+  bool a = ono::parseEur(body.c_str(), "NATURAL 95", n95);
+  bool b = ono::parseEur(body.c_str(), "DIESEL", dsl);
+  if (!a && !b) {
+    snprintf(o.status, sizeof o.status, "Tank ONO: Preis nicht gefunden");
+    LOG.println("[ono] Preis nicht gefunden");
+    return false;
+  }
+  o.natural95 = a ? n95 : 0;
+  o.diesel = b ? dsl : 0;
+  o.fetched = time(nullptr);
+  snprintf(o.status, sizeof o.status, "%s", (a && b) ? "" : "Tank ONO: Preis nicht gefunden");
+  LOG.printf("[ono] Natural 95 %.3f, Diesel %.3f\n", o.natural95, o.diesel);
   return true;
 }
 

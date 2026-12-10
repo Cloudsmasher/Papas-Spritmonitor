@@ -33,6 +33,8 @@ struct MainView {
   bool wifiOk;
   char statusNote[64];  // Fehlerursache oder "Aktualisiert auf vX.Y.Z"
   bool noteError;       // statusNote rot darstellen
+  int refreshH, refreshM;  // Zeitpunkt dieser Display-Aktualisierung
+  char ip[16];             // IP im Heim-WLAN, leer = keine
 
   // Preise
   Fuel fuel;
@@ -43,6 +45,11 @@ struct MainView {
   int nOpen;       // geöffnete Stationen mit Preis im Umkreis
   float avg;       // Durchschnitt im Umkreis
   float spanCt;    // max − min in Cent
+
+  // Tschechien-Vergleich (Tank ONO)
+  bool hasCz;
+  float czPrice;
+  char czLabel[24];  // "Natural 95" / "Diesel"
 
   bool hasDayLow;
   float dayLow;

@@ -65,6 +65,8 @@ footer b{color:#1e8c3c}
   <div><label for="fuel">Sorte</label><select id="fuel"><option value="0">Super E5</option><option value="1">Super E10</option><option value="2">Diesel</option></select></div></div>
   <label for="intv">Aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
   <label><input type="checkbox" id="night">Nachtpause (keine Updates)</label>
+  <label><input type="checkbox" id="cz">Tschechien-Vergleich (Tank ONO) anzeigen</label>
+  <div class="hint" id="cz_h"></div>
   <div class="row"><div><label for="nfrom">von</label><input id="nfrom" type="time"></div><div><label for="nto">bis</label><input id="nto" type="time"></div></div>
   <div id="adm_new"><label for="adm">Admin-Passwort festlegen (für den Geschenkmodus)</label><input id="adm" type="password" autocomplete="new-password" placeholder="mind. 6 Zeichen">
   <div class="hint">Nur einmal nötig. Ohne Admin-Passwort bleibt der Reiter „Geschenkmodus" gesperrt.</div></div>
@@ -126,7 +128,7 @@ async function load(){
  $('key_h').textContent=C.hasKey?'Gespeichert – leer lassen, um ihn zu behalten.':'Optional – ohne Key startet das Display, zeigt aber keine Preise. Kostenlos unter creativecommons.tankerkoenig.de';
  $('loc').value=C.location;$('loc_h').textContent=C.geoOk?('Gefunden: '+C.place):'';
  $('rad').value=C.radius;$('fuel').value=C.fuel;$('intv').value=C.interval;
- $('night').checked=C.night;$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
+ $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
  if(C.mode=='gift'){$('simple').classList.remove('hide');$('advbox').appendChild($('full'));}
@@ -148,7 +150,7 @@ async function scan(r){
 function ssidOf(sel,man){return $(sel).value=='__m'?$(man).value.trim():$(sel).value}
 async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
-  rad:$('rad').value,fuel:$('fuel').value,intv:$('intv').value,night:$('night').checked?1:0,
+  rad:$('rad').value,cz:$('cz').checked?1:0,fuel:$('fuel').value,intv:$('intv').value,night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim()};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);

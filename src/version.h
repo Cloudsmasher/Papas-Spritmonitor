@@ -15,4 +15,11 @@
 #define GIFT_SWITCH_HINT "Schalter auf ON stellen, dann grüne Taste drücken"
 
 #define MDNS_NAME "spritmonitor"
-#define USER_AGENT "PapasSpritmonitor/" FW_VERSION " (ESP32-S3 E-Paper)"
+// User-Agents: bewusst ohne Bezug zum Spritmonitor.
+// APIs (Tankerkönig, Open-Meteo, Nominatim, GitHub): neutraler, gleichbleibender Name.
+// Nominatim verlangt laut Nutzungsrichtlinie eine Kennung der Anwendung und lehnt
+// Standard-Bibliotheks- oder vorgetäuschte Browser-Kennungen ab.
+#define API_USER_AGENT "HomeDisplay/1.0"
+// Tank ONO (Webseite ohne API): üblicher Browser. Bei Bedarf aktualisieren.
+#define BROWSER_USER_AGENT \
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"

@@ -47,6 +47,13 @@ struct WeatherCache {
   uint8_t sunriseH, sunriseM, sunsetH, sunsetM;
 };
 
+struct OnoCache {
+  int64_t fetched;  // UTC-Epoche des letzten erfolgreichen Abrufs, 0 = nie
+  int64_t nextDue;  // frühester nächster Abruf
+  float natural95, diesel;
+  char status[48];  // für das Portal, z. B. "Tank ONO: Preis nicht gefunden"
+};
+
 enum ErrorKind : uint8_t { ERR_NONE = 0, ERR_WIFI, ERR_API, ERR_KEY, ERR_NET };
 
 struct Store {
@@ -59,6 +66,7 @@ struct Store {
   PrevPrice prev[MAX_STATIONS];
   DayLow low[3];
   WeatherCache wx;
+  OnoCache ono;
   ErrorKind lastError;
   char errorMsg[48];
   int64_t lastAttempt;  // UTC-Epoche des letzten Abrufversuchs bei Tankerkönig

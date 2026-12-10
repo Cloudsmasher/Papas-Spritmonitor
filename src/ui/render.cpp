@@ -432,19 +432,51 @@ static void stationRow(Canvas &c, int y, int rank, const StationView &s, bool fi
     if (s.hasTrend) trendArrow(c, LR - 24, y + h / 2, 18, s.trend);
     return;
   }
-  int h = 68;
+  int h = 60;
   snprintf(buf, sizeof buf, "%d", rank);
   drawText(c, B22, LX + 22, y + h / 2 + capHeight(B22) / 2, buf, BLACK, CENTER);
   int nx = LX + 56;
   fitText(B19, s.name, 270, fit, sizeof fit);
-  drawText(c, B19, nx, y + 29, fit, BLACK);
+  drawText(c, B19, nx, y + 25, fit, BLACK);
   snprintf(buf, sizeof buf, "%s · %.1f km", s.street, s.distKm);
   for (char *q = buf; *q; q++)
     if (*q == '.' && q > buf && q[-1] >= '0' && q[-1] <= '9' && q[1] >= '0' && q[1] <= '9') *q = ',';
   fitText(R14, buf, 270, fit, sizeof fit);
-  drawText(c, R14, nx, y + 51, fit, BLACK);
-  drawPrice(c, LR - 46, y + 47, s.price, N34, B19, priceCol);
+  drawText(c, R14, nx, y + 46, fit, BLACK);
+  drawPrice(c, LR - 46, y + 43, s.price, N32, B17, priceCol);
   if (s.hasTrend) trendArrow(c, LR - 24, y + h / 2, 16, s.trend);
+}
+
+static void czRow(Canvas &c, const MainView &v, int y) {
+  c.hline(LX + 8, y, LR - LX - 8, BLACK);
+  int cy = y + 21;  // Grundlinie
+  c.fillRoundRect(LX + 8, y + 6, 32, 20, 4, BLUE);
+  drawText(c, B13, LX + 24, y + 21, "CZ", WHITE, CENTER);
+  char buf[64];
+  snprintf(buf, sizeof buf, "Tank ONO · %s", v.czLabel);
+  drawText(c, R15, LX + 50, cy, buf, BLACK);
+
+  // Differenz zu Platz 1
+  char diff[32] = "";
+  Color dc = BLACK;
+  if (v.hasData && v.nStations > 0) {
+    int ct = (int)lroundf((v.czPrice - v.st[0].price) * 100.0f);
+    if (ct < 0) {
+      snprintf(diff, sizeof diff, "%d ct günstiger", -ct);
+      dc = GREEN;
+    } else if (ct > 0) {
+      snprintf(diff, sizeof diff, "%d ct teurer", ct);
+      dc = RED;
+    } else {
+      snprintf(diff, sizeof diff, "gleich");
+    }
+  }
+  int xr = LR - 4;
+  if (diff[0]) {
+    drawText(c, B14, xr, cy, diff, dc, RIGHT);
+    xr -= textWidth(B14, diff) + 14;
+  }
+  drawPrice(c, xr, cy + 2, v.czPrice, B22, B13, BLACK);
 }
 
 static void leftColumn(Canvas &c, const MainView &v) {
@@ -488,24 +520,24 @@ static void leftColumn(Canvas &c, const MainView &v) {
       if (fabsf(s.price - minP) < 0.0005f) pc = GREEN;
       else if (v.nStations > 1 && fabsf(s.price - maxP) < 0.0005f) pc = RED;
       stationRow(c, y, i + 1, s, i == 0, pc);
-      if (i == 0) y += 78;
-      else {
-        y += 68;
-      }
+      y += i == 0 ? 78 : 60;
       if (i > 0 && i < v.nStations - 1) c.hline(LX + 8, y - 1, LR - LX - 8, BLACK);
     }
   }
 
+  // Tschechien-Zeile (feste Position, die Liste rückt nicht nach)
+  if (v.hasCz) czRow(c, v, 356);
+
   // Gelbe Infoleiste
   if (v.hasData && v.nOpen > 0) {
-    int y0 = 384;
-    c.fillRoundRect(LX, y0, LR - LX, 54, 6, YELLOW);
+    int y0 = 390;
+    c.fillRoundRect(LX, y0, LR - LX, 52, 6, YELLOW);
     char avg[16], span[16];
     fmtPrice3(v.avg, avg, sizeof avg);
     strcat(avg, " €");
     snprintf(span, sizeof span, "%d ct", (int)lroundf(v.spanCt));
     Run r1[] = {{&R14, "Ø Umkreis ", BLACK}, {&B14, avg, BLACK}, {&R14, "  ·  Spanne ", BLACK}, {&B14, span, BLACK}};
-    drawRuns(c, LX + 12, y0 + 22, r1, 4);
+    drawRuns(c, LX + 12, y0 + 21, r1, 4);
     if (v.hasDayLow) {
       char low[16], at[32], nm[64];
       fmtPrice3(v.dayLow, low, sizeof low);
@@ -514,7 +546,7 @@ static void leftColumn(Canvas &c, const MainView &v) {
       int used = textWidth(R14, "Tagestief ") + textWidth(B14, low) + textWidth(R14, at);
       fitText(R14, v.dayLowName, LR - LX - 24 - used, nm, sizeof nm);
       Run r2[] = {{&R14, "Tagestief ", BLACK}, {&B14, low, BLACK}, {&R14, at, BLACK}, {&R14, nm, BLACK}};
-      drawRuns(c, LX + 12, y0 + 44, r2, 4);
+      drawRuns(c, LX + 12, y0 + 42, r2, 4);
     }
   }
 }
@@ -597,20 +629,37 @@ static void rightColumn(Canvas &c, const MainView &v) {
 
 static void footer(Canvas &c, const MainView &v) {
   c.hline(0, 446, Canvas::W, BLACK);
-  drawText(c, R12, 14, 467, "Preise: Tankerkönig (MTS-K)  ·  Wetter: Open-Meteo.com", BLACK);
-  char buf[64];
-  if (v.batteryPct >= 0) snprintf(buf, sizeof buf, "Akku %d %%  ·  %s", v.batteryPct, v.wifiOk ? "WLAN ok" : "WLAN Fehler");
-  else snprintf(buf, sizeof buf, "%s", v.wifiOk ? "WLAN ok" : "WLAN Fehler");
-  int x = Canvas::W - 14;
-  bool low = v.batteryPct >= 0 && v.batteryPct < 15;
-  drawText(c, R12, x, 467, buf, (!v.wifiOk || low) ? RED : BLACK, RIGHT);
-  x -= textWidth(R12, buf) + 16;
   const char *note = v.statusNote;
-  if (low && !note[0]) note = "Akku fast leer – bitte laden";
-  if (note[0] && v.hasData) {
+  bool lowBat = v.batteryPct >= 0 && v.batteryPct < 15;
+  if (lowBat && !note[0]) note = "Akku fast leer – bitte laden";
+  bool showNote = note[0] && v.hasData;
+  // Quellenangabe kürzer, wenn Platz für einen Hinweis gebraucht wird
+  int xl = drawText(c, R12, 14, 467,
+                    showNote ? "Tankerkönig (MTS-K)  ·  Open-Meteo.com"
+                             : "Preise: Tankerkönig (MTS-K)  ·  Wetter: Open-Meteo.com",
+                    BLACK);
+
+  // rechts: Aktualisiert · IP · Akku · WLAN
+  bool low = v.batteryPct >= 0 && v.batteryPct < 15;
+  char upd[24], ip[32], bat[16];
+  snprintf(upd, sizeof upd, "Aktualisiert %02d:%02d", v.refreshH, v.refreshM);
+  snprintf(ip, sizeof ip, "  ·  IP %s", v.ip);
+  snprintf(bat, sizeof bat, "  ·  Akku %d %%", v.batteryPct);
+  Run r[4];
+  int n = 0;
+  r[n++] = {&R12, upd, BLACK};
+  if (v.ip[0]) r[n++] = {&R12, ip, BLACK};
+  if (v.batteryPct >= 0) r[n++] = {&R12, bat, low ? RED : BLACK};
+  r[n++] = {&R12, v.wifiOk ? "  ·  WLAN ok" : "  ·  WLAN Fehler", v.wifiOk ? BLACK : RED};
+  int x = Canvas::W - 14 - runsWidth(r, n);
+  drawRuns(c, x, 467, r, n);
+
+  // dazwischen: Hinweis (Fehlerursache, "Aktualisiert auf …", Akku fast leer)
+  int room = x - 14 - (xl + 14);
+  if (showNote && room > 50) {
     char fit[64];
-    fitText(B12, note, x - 380, fit, sizeof fit);
-    drawText(c, B12, x, 467, fit, (v.noteError || low) ? RED : BLUE, RIGHT);
+    fitText(B12, note, room, fit, sizeof fit);
+    drawText(c, B12, x - 14, 467, fit, (v.noteError || low) ? RED : BLUE, RIGHT);
   }
 }
 

@@ -19,6 +19,9 @@ void drawMaintenanceScreen(const String &ip, int minutes);
 void drawMessage(const char *title, const char *l1, const char *l2);
 void drawGiftConfirm();
 
+// Tank ONO abrufen, wenn fällig (alle 2–3 h mit Zufallsanteil) oder force
+void maybeFetchOno(time_t now, bool force = false);
+
 // Nächste Weckzeit (UTC) für Anzeige/Schlaf
 time_t computeNextWake(time_t now);
 }  // namespace app

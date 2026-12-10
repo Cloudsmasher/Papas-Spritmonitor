@@ -21,8 +21,8 @@ Ohne Einrichtung öffnet das Gerät den Hotspot `Spritmonitor-Setup` (Passwort s
 Voraussetzung: [PlatformIO](https://platformio.org/) (z. B. als VS-Code-Erweiterung).
 
 ```sh
-pio run -e reterminal_e1002 -t upload   # Release-Firmware
-pio run -e dev -t upload                # mit ArduinoOTA im Wartungsmodus
+pio run -e reterminal_e1002 -t upload   # per USB
+pio run -e ota -t upload                # übers WLAN (Gerät im Wartungsmodus)
 pio device monitor                      # Debug-Ausgabe (Serial1, 115200 Baud)
 ```
 

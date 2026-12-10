@@ -41,6 +41,7 @@ FONTS = [
     ("B28", "Inter-Bold.ttf", 28, FULL),
     ("B46", "Inter-ExtraBold.ttf", 46, FULL),
     ("N24", "Inter-Bold.ttf", 24, NUM),
+    ("N32", "Inter-Bold.ttf", 32, NUM),
     ("N34", "Inter-Bold.ttf", 34, NUM),
     ("N44", "Inter-Bold.ttf", 44, NUM),
 ]

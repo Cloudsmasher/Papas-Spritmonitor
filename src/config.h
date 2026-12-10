@@ -22,6 +22,7 @@ struct Settings {
   String giftLine1, giftLine2;
   String apSsid, apPass;
   String repo;  // leer = GITHUB_REPO_DEFAULT
+  bool czEnabled = true;  // Tschechien-Vergleich (Tank ONO)
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"

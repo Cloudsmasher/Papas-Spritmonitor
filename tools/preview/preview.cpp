@@ -6,6 +6,8 @@
 #include "../../src/ui/calendar.h"
 #include "../../src/ui/render.h"
 #include "../../src/ui/schedule.h"
+#include "../../src/ui/ono.h"
+#include <stdlib.h>
 
 class PpmCanvas : public Canvas {
  public:
@@ -65,10 +67,43 @@ static void testSchedule() {
   check(ok, "Weckzeiten: >=5 min, nicht um :00/:30, nicht in der Nacht");
 }
 
+static void testOno(const char *path) {
+  // Ausschnitt im Aufbau der echten Seite (Abruf 10.12.2026)
+  const char *snip =
+      "<div class=\"divrow2\"><div class=\"divprgw\">NATURAL 95\r\n</div>\n"
+      "<div class=\"divprice\"> 36<sup>50</sup> </div>\n<div class=\"divpriceeu\"> 1<sup>502</sup></div>\n"
+      "</div><div class=\"divrow2\"><div class=\"divprgw\">NATURAL 95+\n</div>\n"
+      "<div class=\"divprice\"> 36<sup>90</sup> </div>\n<div class=\"divpriceeu\"> 1<sup>519</sup></div>\n"
+      "</div><div class=\"divrow2\"><div class=\"divprbw\">DIESEL+\n</div>\n"
+      "<div class=\"divprice\"> 39<sup>50</sup> </div>\n<div class=\"divpriceeu\"> 1<sup>626</sup></div>\n"
+      "</div><div class=\"divrow2\"><div class=\"divprbw\">DIESEL\n</div>\n"
+      "<div class=\"divprice\"> 38<sup>90</sup> </div>\n<div class=\"divpriceeu\"> 1<sup>601</sup></div>\n"
+      "</div><div class=\"divrow2\"><div class=\"divprbw\">OM\n</div>\n"
+      "<div class=\"divpriceeu\"> 4<sup>074</sup></div></div>";
+  float e = 0;
+  check(ono::parseEur(snip, "NATURAL 95", e) && e > 1.5015f && e < 1.5025f, "ONO: Natural 95 = 1,502 (nicht 95+)");
+  check(ono::parseEur(snip, "DIESEL", e) && e > 1.6005f && e < 1.6015f, "ONO: Diesel = 1,601 (nicht Diesel+)");
+  check(!ono::parseEur(snip, "OM", e), "ONO: 4,074 € als unplausibel verworfen");
+  check(!ono::parseEur("<html>Wartung</html>", "DIESEL", e), "ONO: fehlender Eintrag erkannt");
+  if (path) {
+    FILE *f = fopen(path, "rb");
+    if (f) {
+      static char buf[65536];
+      size_t n = fread(buf, 1, sizeof buf - 1, f);
+      buf[n] = 0;
+      fclose(f);
+      float a = 0, b = 0;
+      bool ok = ono::parseEur(buf, "NATURAL 95", a) && ono::parseEur(buf, "DIESEL", b);
+      printf("%s echte Seite: Natural 95 %.3f €, Diesel %.3f €\n", ok ? "OK  " : "FEHLER", a, b);
+    }
+  }
+}
+
 int main(int argc, char **argv) {
   const char *out = argc > 1 ? argv[1] : ".";
   testCalendar();
   testSchedule();
+  testOno(getenv("ONO_HTML"));
   static PpmCanvas c;
   char path[512];
 
@@ -77,6 +112,7 @@ int main(int argc, char **argv) {
   v.year = 2026; v.month = 12; v.day = 18; v.wday = 4;
   v.dataHour = 14; v.dataMin = 37; v.hasData = true;
   v.batteryPct = 87; v.wifiOk = true;
+  v.refreshH = 14; v.refreshM = 52; strcpy(v.ip, "192.168.2.95");
   v.fuel = FUEL_E5; v.radiusKm = 5;
   strcpy(v.place, "01067 Dresden");
   v.nStations = 4;
@@ -94,6 +130,7 @@ int main(int argc, char **argv) {
     v.st[i].hasTrend = i != 3;
   }
   v.nOpen = 11; v.avg = 1.697f; v.spanCt = 9;
+  v.hasCz = true; v.czPrice = 1.502f; strcpy(v.czLabel, "Natural 95");
   v.hasDayLow = true; v.dayLow = 1.639f; v.dayLowHour = 19; v.dayLowMin = 42;
   strcpy(v.dayLowName, "JET Dresden");
   v.hasWeather = true; v.tempNow = 3.4f; v.codeNow = 3; v.isDay = true;
@@ -111,10 +148,11 @@ int main(int argc, char **argv) {
 
   // Fehlerfall: veraltet, Akku niedrig, Feiertag heute
   MainView e = v;
-  e.day = 25; e.wday = 4; e.stale = true; e.wifiOk = false; e.batteryPct = 12;
+  e.day = 25; e.wday = 4; e.stale = true; e.wifiOk = false; e.batteryPct = 12; e.ip[0] = 0;
   strcpy(e.statusNote, "Keine WLAN-Verbindung");
   e.noteError = true;
   e.nStations = 3;
+  e.czPrice = 1.689f;
   ui::renderMain(c, e);
   snprintf(path, sizeof path, "%s/main_fehler.ppm", out);
   c.save(path);
@@ -123,6 +161,11 @@ int main(int argc, char **argv) {
   z.nStations = 0; z.nOpen = 0; z.day = 23; z.wday = 2;
   ui::renderMain(c, z);
   snprintf(path, sizeof path, "%s/main_leer.ppm", out);
+  c.save(path);
+  MainView k = v;
+  strcpy(k.statusNote, "API-Key ungültig"); k.noteError = true; k.stale = true;
+  ui::renderMain(c, k);
+  snprintf(path, sizeof path, "%s/main_keyfehler.ppm", out);
   c.save(path);
 
   // Wetter-Icons

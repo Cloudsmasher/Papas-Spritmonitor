@@ -2,7 +2,7 @@
 
 #include <Preferences.h>
 
-static const uint32_t STORE_MAGIC = 0x53505231;  // "SPR1" – bei Strukturänderung erhöhen
+static const uint32_t STORE_MAGIC = 0x53505232;  // "SPR2" – bei Strukturänderung erhöhen
 
 Store store;
 

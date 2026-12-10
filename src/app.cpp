@@ -46,6 +46,16 @@ time_t computeNextWake(time_t now) {
   return (time_t)(now + (lw - ln));
 }
 
+void maybeFetchOno(time_t now, bool force) {
+  if (!cfg.czEnabled) return;
+  OnoCache &o = store.ono;
+  if (!force && o.nextDue && now >= o.fetched && now < o.nextDue) return;
+  bool ok = svc::fetchOno(o);
+  // selten abfragen: 2–3 h plus zufällige Sekunden; nach Fehlern nach 60–90 min erneut
+  int64_t base = ok ? 120 * 60 : 60 * 60;
+  o.nextDue = now + base + (int64_t)(esp_random() % (60 * 60)) + (esp_random() % 60);
+}
+
 static void applyPrices(const svc::PriceResult &r, time_t now) {
   // Vorwerte für die Trendpfeile sichern
   if (store.fetched) {
@@ -79,10 +89,13 @@ static void applyPrices(const svc::PriceResult &r, time_t now) {
   }
 }
 
-static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk) {
+static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, const String &ip) {
   memset(&v, 0, sizeof v);
   struct tm lt;
   localtime_r(&now, &lt);
+  v.refreshH = lt.tm_hour;
+  v.refreshM = lt.tm_min;
+  snprintf(v.ip, sizeof v.ip, "%s", ip.c_str());
   v.year = lt.tm_year + 1900;
   v.month = lt.tm_mon + 1;
   v.day = lt.tm_mday;
@@ -152,6 +165,15 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk) {
   v.nOpen = st.nOpen;
   v.avg = st.avg;
   v.spanCt = (st.maxP - st.minP) * 100.0f;
+
+  // Tschechien-Vergleich: nur gültige Werte jünger als 24 h
+  const OnoCache &o = store.ono;
+  float cz = fu == FUEL_DIESEL ? o.diesel : o.natural95;
+  if (cfg.czEnabled && o.fetched && now >= o.fetched && now - o.fetched < 24 * 3600 && cz >= 1.0f && cz <= 3.0f) {
+    v.hasCz = true;
+    v.czPrice = cz;
+    snprintf(v.czLabel, sizeof v.czLabel, "%s", fu == FUEL_DIESEL ? "Diesel" : "Natural 95");
+  }
 
   int32_t today = (int32_t)(localEpoch(now) / 86400);
   const DayLow &dl = store.low[fu];
@@ -241,18 +263,20 @@ void runCycle(bool alreadyOnline) {
       wxOk = svc::fetchWeather(cfg.lat, cfg.lon, w);
       if (wxOk) store.wx = w;
     }
+    maybeFetchOno(now);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
   } else {
     store.lastError = ERR_WIFI;
     snprintf(store.errorMsg, sizeof store.errorMsg, "Keine WLAN-Verbindung");
   }
+  String ip = online ? WiFi.localIP().toString() : String();
   net::off();
 
   time_t next = timeOk ? computeNextWake(now) : 0;
   store.nextWake = next;
   static MainView v;
-  buildView(v, now, next, online);
+  buildView(v, now, next, online, ip);
   ui::renderMain(hw::canvas(), v);
   hw::displayShow();
   shown = true;

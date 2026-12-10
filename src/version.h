@@ -1,7 +1,7 @@
 #pragma once
 
 // Firmware-Version (SemVer). Vor jedem Release erhöhen, siehe tools/make_release.py
-#define FW_VERSION "1.0.1"
+#define FW_VERSION "1.0.2"
 
 // GitHub-Repo für Updates ("benutzer/repo"). Leer = Update-Suche aus, bis es gesetzt ist.
 // Kann im Webportal unter "Erweitert" überschrieben werden.

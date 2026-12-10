@@ -608,6 +608,7 @@ void run(Mode m, const char *reason) {
   } else {
     startAp();
   }
+  WiFi.setSleep(false);  // volle WLAN-Leistung für Webseite und Downloads
   startServer();
   touch();
 
@@ -633,7 +634,11 @@ void run(Mode m, const char *reason) {
         case JOB_OTA: {
           otaDone = false;
           otaFailed = false;
-          if (ota::installFromUrl(manifest.url, manifest.sha256)) {
+          ota::idleHook = touch;  // Wartungsmodus bleibt während des Downloads aktiv
+          bool ok = ota::installFromUrl(manifest.url, manifest.sha256);
+          ota::idleHook = nullptr;
+          touch();  // nach einem Fehler wieder volle Zeit für einen neuen Versuch
+          if (ok) {
             otaDone = true;
             delay(3000);
             ESP.restart();

@@ -103,19 +103,29 @@ bool installFromUrl(const String &url, const String &sha256) {
     return false;
   }
   NetworkClient *s = http.getStreamPtr();
-  static uint8_t buf[4096];
+  s->setTimeout(20000);  // readBytes wartet höchstens 20 s auf Daten
+  static uint8_t buf[8192];
   int done = 0;
-  uint32_t lastData = millis();
+  uint32_t t0 = millis(), lastLog = 0;
+  const uint32_t MAX_MS = 10UL * 60 * 1000;  // Gesamtlimit, damit ein Tröpfeln nicht ewig läuft
   setStatus("Lade herunter …");
-  while (done < total && millis() - lastData < 20000) {
-    size_t avail = s->available();
+  LOG.printf("[ota] Download %d Bytes\n", total);
+  while (done < total) {
     if (idleHook) idleHook();
-    if (!avail) {
-      delay(5);
-      continue;
+    if (millis() - t0 > MAX_MS) {
+      setStatus("Download zu langsam (über 10 Minuten) – bitte näher an den Router stellen und erneut versuchen");
+      LOG.printf("[ota] abgebrochen nach %lu s bei %d Bytes\n", (unsigned long)((millis() - t0) / 1000), done);
+      Update.abort();
+      http.end();
+      return false;
     }
-    int n = s->readBytes(buf, avail > sizeof buf ? sizeof buf : avail);
-    if (n <= 0) continue;
+    size_t want = total - done < (int)sizeof buf ? total - done : sizeof buf;
+    int n = s->readBytes(buf, want);
+    if (n <= 0) {
+      setStatus("Verbindung unterbrochen – bitte erneut versuchen");
+      LOG.printf("[ota] keine Daten mehr bei %d Bytes\n", done);
+      break;
+    }
     if (done == 0 && buf[0] != 0xE9) {
       setStatus("Keine gültige Firmware-Datei");
       Update.abort();
@@ -129,12 +139,20 @@ bool installFromUrl(const String &url, const String &sha256) {
       return false;
     }
     done += n;
-    lastData = millis();
     progress = (int)((int64_t)done * 100 / total);
+    if (millis() - lastLog > 2000) {
+      lastLog = millis();
+      uint32_t ms = millis() - t0;
+      LOG.printf("[ota] %d %% (%d KB, %lu KB/s)\n", progress, done / 1024,
+                 (unsigned long)(ms ? (uint64_t)done / ms : 0));
+      char st[64];
+      snprintf(st, sizeof st, "Lade herunter … %d %%", (int)progress);
+      setStatus(st);
+    }
   }
+  LOG.printf("[ota] fertig nach %lu s\n", (unsigned long)((millis() - t0) / 1000));
   http.end();
   if (done < total) {
-    setStatus("Download abgebrochen");
     Update.abort();
     return false;
   }

@@ -4,6 +4,7 @@
 #include "text.h"
 
 namespace fonts {
+extern const Font R11;
 extern const Font R12;
 extern const Font R13;
 extern const Font R14;
@@ -25,4 +26,5 @@ extern const Font N24;
 extern const Font N32;
 extern const Font N34;
 extern const Font N44;
+extern const Font N72;
 }  // namespace fonts

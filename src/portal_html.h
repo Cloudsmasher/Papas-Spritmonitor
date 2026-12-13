@@ -68,6 +68,8 @@ footer b{color:#1e8c3c}
   <label class="chk"><input type="checkbox" id="f1">Super E10</label>
   <label class="chk"><input type="checkbox" id="f2">Diesel</label>
   <div class="hint">Mit den Pfeiltasten am Display schaltest du zwischen den ausgewählten Sorten um (mittlere Taste = nächste, linke Taste = vorherige). Super E5 wird immer zuerst angezeigt.</div>
+  <label for="lay">Ansicht</label><select id="lay"><option value="0">Klassisch</option><option value="1">Modern</option></select>
+  <div class="hint">Klassisch: schlichte Liste. Modern: Karten mit großen Preisen und Wetterkachel. Beide zeigen dieselben Informationen.</div>
   <label for="intv">Aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
   <label><input type="checkbox" id="night">Nachtpause (keine Updates)</label>
   <label><input type="checkbox" id="cz">Tschechien-Vergleich (Tank ONO) anzeigen</label>
@@ -132,7 +134,7 @@ async function load(){
  $('pass_h').textContent=C.hasPass?'Gespeichert – leer lassen, um es zu behalten.':'';
  $('key_h').textContent=C.hasKey?'Gespeichert – leer lassen, um ihn zu behalten.':'Optional – ohne Key startet das Display, zeigt aber keine Preise. Kostenlos unter creativecommons.tankerkoenig.de';
  $('loc').value=C.location;$('loc_h').textContent=C.geoOk?('Gefunden: '+C.place):'';
- $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;
+ $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;$('lay').value=C.layout||0;
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
@@ -155,7 +157,7 @@ async function scan(r){
 function ssidOf(sel,man){return $(sel).value=='__m'?$(man).value.trim():$(sel).value}
 async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
-  rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,night:$('night').checked?1:0,
+  rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim()};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);

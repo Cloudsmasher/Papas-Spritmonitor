@@ -4,7 +4,8 @@
 #include "model.h"
 
 namespace ui {
-void renderMain(Canvas &c, const MainView &v);
+void renderMain(Canvas &c, const MainView &v);        // Ansicht „klassisch“
+void renderMainModern(Canvas &c, const MainView &v);  // Ansicht „modern“ (Karten)
 void renderSetup(Canvas &c, const SetupView &v);
 void renderGift(Canvas &c, const GiftView &v);
 void renderMaintenance(Canvas &c, const MaintenanceView &v);
@@ -13,7 +14,8 @@ void renderGiftConfirm(Canvas &c);
 void renderMessage(Canvas &c, const char *title, const char *line1, const char *line2);
 
 // Hilfsfunktionen (auch für Tests)
-void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay);
+// precip: Farbe von Regen/Schnee (auf blauem Grund WHITE verwenden)
+void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay, Color precip = BLUE);
 const char *weatherText(int code, bool isDay);
 // Zeichnet einen QR-Code mit Modulgröße so, dass er in size×size passt. Gibt die echte Größe zurück.
 int drawQR(Canvas &c, int x, int y, int size, const char *text);

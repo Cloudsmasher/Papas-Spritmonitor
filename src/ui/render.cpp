@@ -300,7 +300,7 @@ static void bolt(Canvas &c, float cx, float cy, float s) {
   c.fillTriangle(pts[2][0], pts[2][1], pts[3][0], pts[3][1], pts[5][0], pts[5][1], YELLOW);
 }
 
-void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay) {
+void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay, Color precip) {
   float fx = (float)cx, fy = (float)cy, fs = (float)s;
   switch (code) {
     case 0:
@@ -338,18 +338,18 @@ void drawWeatherIcon(Canvas &c, int cx, int cy, int s, int code, bool isDay) {
   bool thunder = code >= 95;
   if (thunder) {
     bolt(c, fx, ccy, fs);
-    raindrops(c, fx - fs * 0.10f, ccy, fs * 0.7f, 2, BLUE, false);
+    raindrops(c, fx - fs * 0.10f, ccy, fs * 0.7f, 2, precip, false);
   } else if (snow) {
     float r = fs * 0.07f;
-    flake(c, fx - fs * 0.20f, ccy + fs * 0.38f, r, BLUE);
-    flake(c, fx + fs * 0.00f, ccy + fs * 0.46f, r, BLUE);
-    flake(c, fx + fs * 0.20f, ccy + fs * 0.38f, r, BLUE);
+    flake(c, fx - fs * 0.20f, ccy + fs * 0.38f, r, precip);
+    flake(c, fx + fs * 0.00f, ccy + fs * 0.46f, r, precip);
+    flake(c, fx + fs * 0.20f, ccy + fs * 0.38f, r, precip);
   } else if (freezing) {
-    raindrops(c, fx - fs * 0.08f, ccy, fs, 2, BLUE, drizzle);
-    flake(c, fx + fs * 0.20f, ccy + fs * 0.40f, fs * 0.07f, BLUE);
+    raindrops(c, fx - fs * 0.08f, ccy, fs, 2, precip, drizzle);
+    flake(c, fx + fs * 0.20f, ccy + fs * 0.40f, fs * 0.07f, precip);
   } else {
     int n = (code == 65 || code == 82) ? 4 : 3;
-    raindrops(c, fx, ccy, fs, n, BLUE, drizzle);
+    raindrops(c, fx, ccy, fs, n, precip, drizzle);
   }
 }
 
@@ -629,35 +629,18 @@ static void rightColumn(Canvas &c, const MainView &v) {
 
 static void footer(Canvas &c, const MainView &v) {
   c.hline(0, 446, Canvas::W, BLACK);
-  const char *note = v.statusNote;
-  bool lowBat = v.batteryPct >= 0 && v.batteryPct < 15;
-  if (lowBat && !note[0]) note = "Akku fast leer – bitte laden";
-  bool showNote = note[0] && v.hasData;
-  // Quellenangabe kürzer, wenn Platz für einen Hinweis gebraucht wird
-  int xl = drawText(c, R12, 14, 467,
-                    showNote ? "Tankerkönig (MTS-K)  ·  Open-Meteo.com"
-                             : "Preise: Tankerkönig (MTS-K)  ·  Wetter: Open-Meteo.com",
-                    BLACK);
-
-  // rechts: Aktualisiert · Akku · WLAN
+  // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
+  drawText(c, R11, 14, 467,
+           v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com"
+                   : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com",
+           BLACK);
   bool low = v.batteryPct >= 0 && v.batteryPct < 15;
-  char upd[24], bat[16];
-  snprintf(upd, sizeof upd, "Aktualisiert %02d:%02d", v.refreshH, v.refreshM);
-  snprintf(bat, sizeof bat, "  ·  Akku %d %%", v.batteryPct);
-  Run r[3];
-  int n = 0;
-  r[n++] = {&R12, upd, BLACK};
-  if (v.batteryPct >= 0) r[n++] = {&R12, bat, low ? RED : BLACK};
-  r[n++] = {&R12, v.wifiOk ? "  ·  WLAN ok" : "  ·  WLAN Fehler", v.wifiOk ? BLACK : RED};
-  int x = Canvas::W - 14 - runsWidth(r, n);
-  drawRuns(c, x, 467, r, n);
-
-  // dazwischen: Hinweis (Fehlerursache, "Aktualisiert auf …", Akku fast leer)
-  int room = x - 14 - (xl + 14);
-  if (showNote && room > 50) {
+  const char *note = v.statusNote;
+  if (low && !note[0]) note = "Akku fast leer – bitte laden";
+  if (note[0] && v.hasData) {
     char fit[64];
-    fitText(B12, note, room, fit, sizeof fit);
-    drawText(c, B12, x - 14, 467, fit, (v.noteError || low) ? RED : BLUE, RIGHT);
+    fitText(B13, note, 400, fit, sizeof fit);
+    drawText(c, B13, Canvas::W - 14, 468, fit, (v.noteError || low) ? RED : BLUE, RIGHT);
   }
 }
 
@@ -667,6 +650,473 @@ void renderMain(Canvas &c, const MainView &v) {
   leftColumn(c, v);
   rightColumn(c, v);
   footer(c, v);
+}
+
+// ---------------------------------------------------------------- Ansicht „modern“
+// Karten-Layout nach dem Entwurf des Nutzers (13.12.2026). Zeigt dieselben
+// Informationen wie die klassische Ansicht, nur anders angeordnet.
+
+namespace modern {
+
+static const int L = 8, R = 498;      // linke Spalte
+static const int WX = 508, WR = 792;  // rechte Spalte
+
+// "1,2 km · Großenhainer Str. 101"
+static void distText(const StationView &s, char *out, int n) {
+  char km[16];
+  snprintf(km, sizeof km, "%.1f", s.distKm);
+  for (char *q = km; *q; q++)
+    if (*q == '.') *q = ',';
+  if (s.street[0]) snprintf(out, n, "%s km · %s", km, s.street);
+  else snprintf(out, n, "%s km", km);
+}
+
+static void fmtTime(int h, int m, char *out, int n) {
+  if (m == 0) snprintf(out, n, "%d", h);
+  else snprintf(out, n, "%d:%02d", h, m);
+}
+
+// Preis "1,65⁹ €" rechtsbündig bei xr: letzte Ziffer klein und hochgestellt,
+// dahinter "€" in der kleinen Schrift. Gibt die linke Kante zurück.
+static int price(Canvas &c, int xr, int y, float p, const Font &big, const Font &small, Color col) {
+  char buf[16];
+  fmtPrice3(p, buf, sizeof buf);
+  size_t len = strlen(buf);
+  char sup[2] = {buf[len - 1], 0};
+  buf[len - 1] = 0;
+  drawText(c, small, xr, y, "€", col, RIGHT);
+  int xs = xr - textWidth(small, "€") - small.size / 4 - textWidth(small, sup);
+  drawText(c, small, xs, y - (capHeight(big) - capHeight(small)), sup, col);
+  int xb = xs - 1;
+  drawText(c, big, xb, y, buf, col, RIGHT);
+  return xb - textWidth(big, buf);
+}
+
+// ---- kleine Symbole
+
+static void calIcon(Canvas &c, int x, int y, Color col, Color bg) {
+  c.fillRoundRect(x, y, 22, 20, 3, col);
+  c.fillRect(x + 2, y + 7, 18, 11, bg);
+  c.fillRect(x + 5, y - 3, 3, 5, col);
+  c.fillRect(x + 14, y - 3, 3, 5, col);
+  for (int j = 0; j < 2; j++)
+    for (int i = 0; i < 3; i++) c.fillRect(x + 4 + i * 6, y + 9 + j * 5, 3, 3, col);
+}
+
+static void pumpIcon(Canvas &c, int x, int y, Color col, Color bg) {
+  c.fillRoundRect(x, y, 19, 30, 3, col);
+  c.fillRoundRect(x + 4, y + 4, 11, 9, 2, bg);
+  c.fillRect(x - 3, y + 27, 25, 3, col);
+  c.line(x + 19, y + 9, x + 24, y + 13, 2.5f, col);
+  c.line(x + 24, y + 13, x + 24, y + 23, 2.5f, col);
+  c.line(x + 24, y + 23, x + 21, y + 25, 2.5f, col);
+}
+
+static void pinIcon(Canvas &c, int cx, int cy, Color col) {
+  c.fillCircle(cx, cy - 3, 5, col);
+  c.fillTriangle(cx - 4, cy, cx + 4, cy, cx, cy + 7, col);
+  c.fillCircle(cx, cy - 3, 2, WHITE);
+}
+
+static void treeIcon(Canvas &c, int cx, int cy, Color col) {
+  c.fillTriangle(cx, cy - 10, cx - 5, cy - 3, cx + 5, cy - 3, col);
+  c.fillTriangle(cx, cy - 6, cx - 7, cy + 2, cx + 7, cy + 2, col);
+  c.fillTriangle(cx, cy - 2, cx - 9, cy + 7, cx + 9, cy + 7, col);
+  c.fillRect(cx - 1, cy + 7, 3, 3, col);
+}
+
+static void trophyIcon(Canvas &c, int cx, int cy, Color col) {
+  c.fillRoundRect(cx - 9, cy - 13, 18, 16, 8, col);
+  c.fillRect(cx - 9, cy - 13, 18, 7, col);
+  c.arc(cx - 9, cy - 7, 6, 2, 90, 270, col);
+  c.arc(cx + 9, cy - 7, 6, 2, 270, 90, col);
+  c.fillRect(cx - 2, cy + 2, 4, 6, col);
+  c.fillRoundRect(cx - 8, cy + 7, 16, 5, 1, col);
+}
+
+static void thermoIcon(Canvas &c, int cx, int cy, Color col) {
+  c.roundRect(cx - 3, cy - 11, 7, 15, 3, col, 2);
+  c.fillRect(cx, cy - 4, 2, 6, col);
+  c.fillCircle(cx, cy + 5, 5, col);
+}
+
+static void dropIcon(Canvas &c, int cx, int cy, Color col) {
+  c.fillCircle(cx, cy + 3, 6, col);
+  c.fillTriangle(cx - 6, cy + 2, cx + 6, cy + 2, cx, cy - 10, col);
+}
+
+static void houseIcon(Canvas &c, int cx, int cy, Color col) {
+  c.fillTriangle(cx - 9, cy - 1, cx + 9, cy - 1, cx, cy - 10, col);
+  c.fillRect(cx - 6, cy - 1, 12, 9, col);
+  c.fillRect(cx - 2, cy + 3, 4, 5, WHITE);
+}
+
+static void clockIcon(Canvas &c, int cx, int cy, Color col) {
+  c.ring(cx, cy, 7, 2, col);
+  c.line(cx, cy, cx, cy - 4, 1.6f, col);
+  c.line(cx, cy, cx + 3, cy + 1, 1.6f, col);
+}
+
+static void checkBadge(Canvas &c, int cx, int cy, int r, Color fg, Color bg) {
+  c.fillCircle(cx, cy, r, fg);
+  c.line(cx - r * 0.45f, cy, cx - r * 0.1f, cy + r * 0.35f, 2.2f, bg);
+  c.line(cx - r * 0.1f, cy + r * 0.35f, cx + r * 0.5f, cy - r * 0.35f, 2.2f, bg);
+}
+
+// ---- Bereiche
+
+static void header(Canvas &c, const MainView &v) {
+  c.fillRoundRect(4, 4, 792, 46, 10, BLACK);
+  char buf[96];
+  calIcon(c, 18, 18, WHITE, BLACK);
+  snprintf(buf, sizeof buf, "%s, %d. %s", cal::WEEKDAY_LONG[v.wday], v.day, cal::MONTH_LONG[v.month - 1]);
+  int x = drawText(c, B20, 50, 34, buf, WHITE);
+  c.vline(x + 11, 15, 24, WHITE);
+  snprintf(buf, sizeof buf, "KW %d", cal::isoWeek(v.year, v.month, v.day));
+  x = drawText(c, B17, x + 22, 34, buf, WHITE);
+
+  // von rechts: Akku, Stand
+  bool low = v.batteryPct >= 0 && v.batteryPct < 15;
+  int xr = 782;
+  if (v.batteryPct >= 0) {
+    snprintf(buf, sizeof buf, "%d %%", v.batteryPct);
+    drawText(c, B15, xr, 33, buf, low ? RED : WHITE, RIGHT);
+    xr -= textWidth(B15, buf) + 8;
+  }
+  battery(c, xr - 29, 21, v.batteryPct, WHITE);
+  xr -= 29 + 14;
+  c.vline(xr, 15, 24, WHITE);
+  xr -= 14;
+  if (v.hasData) {
+    char t[8];
+    snprintf(t, sizeof t, "%02d:%02d", v.dataHour, v.dataMin);
+    if (v.stale) {
+      snprintf(buf, sizeof buf, "Stand %s", t);
+      int w = textWidth(B13, buf);
+      c.fillRoundRect(xr - w - 20, 9, w + 20, 36, 12, RED);
+      drawText(c, B13, xr - 10 - w / 2, 25, buf, WHITE, CENTER);
+      drawText(c, R12, xr - 10 - w / 2, 40, "veraltet", WHITE, CENTER);
+      xr -= w + 20;
+    } else {
+      int wt = textWidth(B22, t);
+      drawText(c, B22, xr, 35, t, WHITE, RIGHT);
+      drawText(c, R13, xr - wt - 7, 34, "Stand", WHITE, RIGHT);
+      xr -= wt + 7 + textWidth(R13, "Stand");
+    }
+    xr -= 13;
+    c.vline(xr, 15, 24, WHITE);
+    xr -= 13;
+  }
+
+  // Feiertag als gelbe Pille im freien Bereich, bei Platzmangel zweizeilig
+  const char *name;
+  int in;
+  if (cal::nextHolidaySachsen(v.year, v.month, v.day, 7, name, in)) {
+    char when[24];
+    if (in == 0) snprintf(when, sizeof when, "heute");
+    else if (in == 1) snprintf(when, sizeof when, "morgen");
+    else snprintf(when, sizeof when, "in %d Tagen", in);
+    if (in == 0) snprintf(buf, sizeof buf, "Heute: %s", name);
+    else snprintf(buf, sizeof buf, "%s %s", name, when);
+    int left = x + 12, avail = xr - left;
+    int tw = textWidth(B14, buf);
+    bool two = tw + 40 > avail;
+    if (two) {
+      int a = textWidth(B13, name), b = textWidth(R12, when);
+      tw = a > b ? a : b;
+    }
+    int bw = tw + 40 < avail ? tw + 40 : avail;
+    if (bw > 80) {
+      int px = left + (avail - bw) / 2;
+      Color col = BLACK;
+      char fit[96];
+      if (two) {
+        c.fillRoundRect(px, 9, bw, 36, 12, YELLOW);
+        fitText(B13, name, bw - 40, fit, sizeof fit);
+        drawText(c, B13, px + 32, 25, fit, col);
+        drawText(c, R12, px + 32, 40, when, col);
+      } else {
+        c.fillRoundRect(px, 12, bw, 30, 15, YELLOW);
+        fitText(B14, buf, bw - 40, fit, sizeof fit);
+        drawText(c, B14, px + 32, 32, fit, col);
+      }
+      if (strstr(name, "Weihnacht")) treeIcon(c, px + 17, 26, col);
+      else fillStar(c, px + 17, 27, 8.5f, 3.6f, col);
+    }
+  }
+}
+
+static void fuelBar(Canvas &c, const MainView &v) {
+  const int y = 56, h = 44;
+  c.fillRoundRect(L, y, R - L, h, 10, BLACK);
+  pumpIcon(c, L + 14, y + 7, WHITE, BLACK);
+  int x = drawText(c, B28, L + 50, y + 32, fuelLabel(v.fuel), WHITE);
+
+  int pillL = R - 8;
+  if (v.hasData) {
+    char t[40];
+    snprintf(t, sizeof t, "%d %s offen", v.nOpen, v.nOpen == 1 ? "Station" : "Stationen");
+    int tw = textWidth(B14, t);
+    int pw = tw + 44;
+    pillL = R - 7 - pw;
+    c.fillRoundRect(pillL, y + 7, pw, 30, 15, GREEN);
+    checkBadge(c, pillL + 16, y + 22, 10, WHITE, GREEN);
+    drawText(c, B14, pillL + 32, y + 27, t, WHITE);
+  }
+  // Umkreis und Ort, zweizeilig
+  int tx = x + 14, maxW = pillL - 10 - tx;
+  if (maxW > 40) {
+    char buf[80], fit[80];
+    snprintf(buf, sizeof buf, "Umkreis %d km um", v.radiusKm);
+    fitText(R13, buf, maxW, fit, sizeof fit);
+    drawText(c, R13, tx, y + 19, fit, WHITE);
+    fitText(B13, v.place, maxW, fit, sizeof fit);
+    drawText(c, B13, tx, y + 36, fit, WHITE);
+  }
+}
+
+static void stationRow(Canvas &c, int y, int rank, const StationView &s, bool first, Color pc) {
+  char buf[96], fit[96], num[4];
+  snprintf(num, sizeof num, "%d", rank);
+  int h = first ? 70 : 52;
+  int cy = y + h / 2;
+  int priceL;
+  if (first) {
+    c.roundRect(L, y, R - L, h, 10, GREEN, 3);
+    c.fillCircle(L + 30, cy, 18, GREEN);
+    drawText(c, B22, L + 30, cy + capHeight(B22) / 2, num, WHITE, CENTER);
+    priceL = price(c, R - 42, cy + capHeight(N44) / 2, s.price, N44, N24, pc);
+    if (s.hasTrend) trendArrow(c, R - 21, cy, 18, s.trend);
+  } else {
+    c.ring(L + 30, cy, 15, 2, BLACK);
+    drawText(c, B17, L + 30, cy + capHeight(B17) / 2, num, BLACK, CENTER);
+    priceL = price(c, R - 42, cy + capHeight(N32) / 2, s.price, N32, B17, pc);
+    if (s.hasTrend) trendArrow(c, R - 21, cy, 16, s.trend);
+  }
+  int nx = L + 60, maxW = priceL - 14 - nx;
+  const Font &nf = first ? B20 : B19;
+  fitText(nf, s.name, maxW, fit, sizeof fit);
+  drawText(c, nf, nx, first ? y + 31 : y + 22, fit, BLACK);
+  int sy = first ? y + 56 : y + 43;
+  pinIcon(c, nx + 5, sy - 5, BLACK);
+  distText(s, buf, sizeof buf);
+  const Font &sf = first ? R14 : R13;
+  fitText(sf, buf, maxW - 16, fit, sizeof fit);
+  drawText(c, sf, nx + 16, sy, fit, BLACK);
+}
+
+static void czRow(Canvas &c, const MainView &v) {
+  const int y = 346, h = 40, base = y + 27;
+  c.roundRect(L, y, R - L, h, 10, BLUE, 2);
+  c.fillRoundRect(L + 8, y + 8, 40, 24, 6, BLUE);
+  drawText(c, B15, L + 28, y + 26, "CZ", WHITE, CENTER);
+  Run lab[] = {{&B17, "Tank ONO", BLACK}, {&R17, " · ", BLACK}, {&R17, v.czLabel, BLACK}};
+  drawRuns(c, L + 58, base, lab, 3);
+
+  int xr = R - 8;
+  if (v.hasData && v.nStations > 0) {
+    int ct = (int)lroundf((v.czPrice - v.st[0].price) * 100.0f);
+    char diff[32];
+    Color dc = BLACK;
+    if (ct < 0) {
+      snprintf(diff, sizeof diff, "%d ct günstiger", -ct);
+      dc = GREEN;
+    } else if (ct > 0) {
+      snprintf(diff, sizeof diff, "%d ct teurer", ct);
+      dc = RED;
+    } else {
+      snprintf(diff, sizeof diff, "gleich");
+    }
+    int w = textWidth(B14, diff) + 20;
+    c.fillRoundRect(xr - w, y + 8, w, 24, 12, dc);
+    drawText(c, B14, xr - w / 2, y + 25, diff, WHITE, CENTER);
+    xr -= w + 12;
+  }
+  price(c, xr, base + 1, v.czPrice, B28, B15, BLACK);
+}
+
+static void infoCard(Canvas &c, const MainView &v) {
+  const int y = 392, h = 54, mid = (L + R) / 2;
+  c.fillRoundRect(L, y, R - L, h, 10, YELLOW);
+  // links: Durchschnitt + Spanne
+  c.fillCircle(L + 26, y + 27, 17, BLACK);
+  drawText(c, B20, L + 26, y + 27 + capHeight(B20) / 2, "Ø", WHITE, CENTER);
+  char span[16], val[24];
+  snprintf(span, sizeof span, "%d ct", (int)lroundf(v.spanCt));
+  Run r1[] = {{&R12, "Ø im Umkreis · Spanne ", BLACK}, {&B12, span, BLACK}};
+  drawRuns(c, L + 52, y + 20, r1, 2);
+  fmtPrice3(v.avg, val, sizeof val);
+  strcat(val, " €");
+  drawText(c, B22, L + 52, y + 45, val, BLACK);
+  if (!v.hasDayLow) return;
+  c.vline(mid, y + 9, h - 18, BLACK);
+  // rechts: Tagestief mit Uhrzeit und Station
+  trophyIcon(c, mid + 24, y + 27, BLACK);
+  char at[16], nm[64];
+  snprintf(at, sizeof at, "%02d:%02d", v.dayLowHour, v.dayLowMin);
+  int used = textWidth(R12, "Tagestief um ") + textWidth(B12, at) + textWidth(R12, " · ");
+  fitText(R12, v.dayLowName, R - 8 - (mid + 46) - used, nm, sizeof nm);
+  Run r2[] = {{&R12, "Tagestief um ", BLACK}, {&B12, at, BLACK}, {&R12, " · ", BLACK}, {&R12, nm, BLACK}};
+  drawRuns(c, mid + 46, y + 20, r2, 4);
+  fmtPrice3(v.dayLow, val, sizeof val);
+  strcat(val, " €");
+  drawText(c, B22, mid + 46, y + 45, val, BLACK);
+}
+
+static void leftColumn(Canvas &c, const MainView &v) {
+  fuelBar(c, v);
+  if (!v.hasData || v.nStations == 0) {
+    int cx = (L + R) / 2, cy = 210;
+    c.roundRect(L, 106, R - L, 234, 10, BLACK, 1);
+    if (!v.hasData) {
+      drawText(c, B22, cx, cy, "Noch keine Preisdaten", BLACK, CENTER);
+      drawText(c, R15, cx, cy + 30, v.statusNote[0] ? v.statusNote : "Die erste Abfrage folgt in Kürze.", BLACK,
+               CENTER);
+    } else {
+      char buf[48];
+      snprintf(buf, sizeof buf, "im Umkreis von %d km", v.radiusKm);
+      drawText(c, B22, cx, cy, "Keine geöffnete Tankstelle", BLACK, CENTER);
+      drawText(c, R17, cx, cy + 30, buf, BLACK, CENTER);
+    }
+  } else {
+    float maxP = 0, minP = v.st[0].price;
+    for (int i = 0; i < v.nStations; i++)
+      if (v.st[i].price > maxP) maxP = v.st[i].price;
+    int y = 106;
+    for (int i = 0; i < v.nStations; i++) {
+      const StationView &s = v.st[i];
+      Color pc = BLACK;
+      if (fabsf(s.price - minP) < 0.0005f) pc = GREEN;
+      else if (v.nStations > 1 && fabsf(s.price - maxP) < 0.0005f) pc = RED;
+      stationRow(c, y, i + 1, s, i == 0, pc);
+      y += i == 0 ? 74 : 54;
+      if (i > 0 && i < v.nStations - 1) c.hline(L + 14, y - 2, R - L - 28, BLACK);
+    }
+  }
+  if (v.hasCz) czRow(c, v);
+  if (v.hasData && v.nOpen > 0) infoCard(c, v);
+}
+
+static void weatherCard(Canvas &c, const MainView &v) {
+  const int y = 56, h = 200;
+  c.fillRoundRect(WX, y, WR - WX, h, 12, BLUE);
+  int cx = (WX + WR) / 2;
+  if (!v.hasWeather) {
+    drawText(c, B20, cx, y + 80, "Wetter", WHITE, CENTER);
+    drawText(c, R14, cx, y + 104, "noch keine Daten", WHITE, CENTER);
+    return;
+  }
+  drawWeatherIcon(c, WX + 64, y + 56, 92, v.codeNow, v.isDay, WHITE);
+  char buf[16];
+  fmtTemp(v.tempNow, buf, sizeof buf);
+  drawText(c, N72, WR - 14, y + 86, buf, WHITE, RIGHT);
+  char fit[64];
+  fitText(B20, weatherText(v.codeNow, v.isDay), WR - WX - 20, fit, sizeof fit);
+  drawText(c, B20, cx, y + 120, fit, WHITE, CENTER);
+
+  // weiße Leiste: Min · Max · Regen
+  int sx = WX + 6, sw = WR - WX - 12, sy = y + 134, sh = 60;
+  c.fillRoundRect(sx, sy, sw, sh, 9, WHITE);
+  int colW = sw / 3;
+  char mn[12], mx[12], rp[12];
+  fmtTemp(v.tmin, mn, sizeof mn);
+  fmtTemp(v.tmax, mx, sizeof mx);
+  snprintf(rp, sizeof rp, "%d %%", v.rainProb);
+  const char *lab[3] = {"Min.", "Max.", "Regen"};
+  const char *val[3] = {mn, mx, rp};
+  Color col[3] = {BLUE, RED, BLUE};
+  for (int i = 0; i < 3; i++) {
+    int x0 = sx + i * colW;
+    if (i) c.vline(x0, sy + 10, sh - 20, BLACK);
+    if (i < 2) thermoIcon(c, x0 + 18, sy + 30, col[i]);
+    else dropIcon(c, x0 + 18, sy + 30, col[i]);
+    drawText(c, R12, x0 + 33, sy + 24, lab[i], BLACK);
+    drawText(c, B17, x0 + 33, sy + 46, val[i], col[i]);
+  }
+}
+
+static void forecast(Canvas &c, const MainView &v) {
+  if (!v.hasWeather) return;
+  const int y = 262, h = 90, gap = 7;
+  int w = (WR - WX - 2 * gap) / 3;
+  for (int i = 0; i < 3; i++) {
+    int x0 = WX + i * (w + gap), cx = x0 + w / 2;
+    c.roundRect(x0, y, w, h, 10, BLACK, 1);
+    drawText(c, B15, cx, y + 21, cal::WEEKDAY_SHORT[v.fc[i].wday], BLACK, CENTER);
+    drawWeatherIcon(c, cx, y + 47, 38, v.fc[i].code, true);
+    char a[12], b[12];
+    fmtTemp(v.fc[i].tmin, a, sizeof a);
+    fmtTemp(v.fc[i].tmax, b, sizeof b);
+    Run r[] = {{&B14, a, BLUE}, {&R14, " / ", BLACK}, {&B14, b, RED}};
+    drawRuns(c, cx, y + 81, r, 3, CENTER);
+  }
+}
+
+static void infoTile(Canvas &c, const MainView &v) {
+  const int y = 358, h = 88;
+  c.roundRect(WX, y, WR - WX, h, 10, BLACK, 1);
+  int ix = WX + 18, tx = WX + 34;
+  if (v.hasSun) {
+    sun(c, ix, y + 19, 5);
+    char a[8], b[8];
+    snprintf(a, sizeof a, "%02d:%02d", v.sunriseH, v.sunriseM);
+    snprintf(b, sizeof b, "%02d:%02d", v.sunsetH, v.sunsetM);
+    Run r[] = {{&R13, "Aufgang ", BLACK}, {&B13, a, BLACK}, {&R13, " · Untergang ", BLACK}, {&B13, b, BLACK}};
+    drawRuns(c, tx, y + 24, r, 4);
+  }
+  if (v.hasRoom) {
+    houseIcon(c, ix, y + 46, BLACK);
+    char t[16], hm[24];
+    snprintf(t, sizeof t, "%.1f°", v.roomT);
+    for (char *q = t; *q; q++)
+      if (*q == '.') *q = ',';
+    snprintf(hm, sizeof hm, " · %d %% Feuchte", (int)lroundf(v.roomH));
+    Run r[] = {{&R13, "Raum ", BLACK}, {&B13, t, BLACK}, {&R13, hm, BLACK}};
+    drawRuns(c, tx, y + 50, r, 3);
+  }
+  if (v.hasNext || v.nightEnabled) {
+    clockIcon(c, ix, y + 71, BLACK);
+    char nx[16] = "", np[40] = "", f[8], t[8];
+    if (v.hasNext) snprintf(nx, sizeof nx, "~%02d:%02d", v.nextH, v.nextM);
+    if (v.nightEnabled) {
+      fmtTime(v.nightFromH, v.nightFromM, f, sizeof f);
+      fmtTime(v.nightToH, v.nightToM, t, sizeof t);
+      snprintf(np, sizeof np, "%sNachtpause %s–%s", v.hasNext ? " · " : "", f, t);
+    }
+    Run r[] = {{&R13, v.hasNext ? "Nächstes " : "", BLACK}, {&B13, nx, BLACK}, {&R13, np, BLACK}};
+    if (runsWidth(r, 3) > WR - 8 - tx && v.nightEnabled)  // zu breit: "Nacht" statt "Nachtpause"
+      snprintf(np, sizeof np, "%sNacht %s–%s", v.hasNext ? " · " : "", f, t);
+    drawRuns(c, tx, y + 76, r, 3);
+  }
+}
+
+static void footer(Canvas &c, const MainView &v) {
+  // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
+  const int base = 469;
+  drawText(c, R11, 12, base,
+           v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com"
+                   : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com",
+           BLACK);
+  bool low = v.batteryPct >= 0 && v.batteryPct < 15;
+  const char *note = v.statusNote;
+  if (low && !note[0]) note = "Akku fast leer – bitte laden";
+  if (note[0] && v.hasData) {
+    char fit[64];
+    fitText(B13, note, 420, fit, sizeof fit);
+    drawText(c, B13, WR, base + 1, fit, (v.noteError || low) ? RED : BLUE, RIGHT);
+  }
+}
+
+}  // namespace modern
+
+void renderMainModern(Canvas &c, const MainView &v) {
+  c.clear(WHITE);
+  modern::header(c, v);
+  modern::leftColumn(c, v);
+  modern::weatherCard(c, v);
+  modern::forecast(c, v);
+  modern::infoTile(c, v);
+  modern::footer(c, v);
 }
 
 // ---------------------------------------------------------------- weitere Bildschirme

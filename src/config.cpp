@@ -37,6 +37,7 @@ void configLoad() {
   cfg.apPass = prefs.getString("appass", DEFAULT_AP_PASS);
   cfg.repo = prefs.getString("repo", "");
   cfg.czEnabled = prefs.getBool("cz", true);
+  cfg.layout = prefs.getUChar("lay", 0) == 1 ? 1 : 0;
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
   prefs.end();
@@ -74,6 +75,7 @@ void configSave() {
   prefs.putString("appass", cfg.apPass);
   prefs.putString("repo", cfg.repo);
   prefs.putBool("cz", cfg.czEnabled);
+  prefs.putUChar("lay", cfg.layout);
   prefs.putShort("doff", cfg.deviceOffset);
   prefs.putString("lastver", cfg.lastVersion);
   prefs.end();

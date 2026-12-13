@@ -124,6 +124,7 @@ static void handleConfig() {
   d["hasAdmin"] = cfg.adminHash.length() > 0;
   d["repo"] = cfg.repo;
   d["cz"] = cfg.czEnabled;
+  d["layout"] = cfg.layout;
   {
     const OnoCache &o = store.ono;
     auto eur = [](float p) {
@@ -215,6 +216,7 @@ static void handleSave() {
     cfg.intervalMin = (intv == 15 || intv == 60) ? intv : 30;
     cfg.nightEnabled = server.arg("night") == "1";
     cfg.czEnabled = server.arg("cz") == "1";
+    cfg.layout = server.arg("lay") == "1" ? 1 : 0;
     int nf = server.arg("nfrom").toInt(), nt = server.arg("nto").toInt();
     if (nf >= 0 && nf < 1440) cfg.nightFrom = nf;
     if (nt >= 0 && nt < 1440) cfg.nightTo = nt;

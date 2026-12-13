@@ -145,6 +145,9 @@ int main(int argc, char **argv) {
   ui::renderMain(c, v);
   snprintf(path, sizeof path, "%s/main.ppm", out);
   c.save(path);
+  ui::renderMainModern(c, v);
+  snprintf(path, sizeof path, "%s/modern.ppm", out);
+  c.save(path);
 
   // Fehlerfall: veraltet, Akku niedrig, Feiertag heute
   MainView e = v;
@@ -156,16 +159,37 @@ int main(int argc, char **argv) {
   ui::renderMain(c, e);
   snprintf(path, sizeof path, "%s/main_fehler.ppm", out);
   c.save(path);
+  ui::renderMainModern(c, e);
+  snprintf(path, sizeof path, "%s/modern_fehler.ppm", out);
+  c.save(path);
 
   MainView z = v;
   z.nStations = 0; z.nOpen = 0; z.day = 23; z.wday = 2;
   ui::renderMain(c, z);
   snprintf(path, sizeof path, "%s/main_leer.ppm", out);
   c.save(path);
+  ui::renderMainModern(c, z);
+  snprintf(path, sizeof path, "%s/modern_leer.ppm", out);
+  c.save(path);
   MainView k = v;
   strcpy(k.statusNote, "API-Key ungültig"); k.noteError = true; k.stale = true;
   ui::renderMain(c, k);
   snprintf(path, sizeof path, "%s/main_keyfehler.ppm", out);
+  c.save(path);
+  ui::renderMainModern(c, k);
+  snprintf(path, sizeof path, "%s/modern_keyfehler.ppm", out);
+  c.save(path);
+
+  // Extremfall für die moderne Ansicht: lange Texte, Minusgrade, Nacht
+  MainView x = v;
+  x.year = 2027; x.month = 9; x.day = 30; x.wday = 3; x.stale = true;
+  x.tempNow = -12.4f; x.codeNow = 65; x.isDay = false; x.rainProb = 100;
+  x.hasDayLow = false; x.nightFromH = 22; x.nightFromM = 30; x.nightToH = 5; x.nightToM = 45;
+  x.fuel = FUEL_DIESEL; strcpy(x.czLabel, "Diesel"); x.czPrice = 1.659f;
+  strcpy(x.place, "09618 Brand-Erbisdorf Langenau"); x.radiusKm = 25; x.nOpen = 1;
+  strcpy(x.statusNote, "Aktualisiert auf v1.0.3"); x.noteError = false;
+  ui::renderMainModern(c, x);
+  snprintf(path, sizeof path, "%s/modern_extrem.ppm", out);
   c.save(path);
 
   // Wetter-Icons

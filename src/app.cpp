@@ -277,7 +277,8 @@ void runCycle(bool alreadyOnline) {
   store.nextWake = next;
   static MainView v;
   buildView(v, now, next, online, ip);
-  ui::renderMain(hw::canvas(), v);
+  if (cfg.layout == 1) ui::renderMainModern(hw::canvas(), v);
+  else ui::renderMain(hw::canvas(), v);
   hw::displayShow();
   shown = true;
 

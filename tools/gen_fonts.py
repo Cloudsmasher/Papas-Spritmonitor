@@ -23,6 +23,7 @@ THRESHOLD = 118  # 0..255, kleiner = kräftiger
 
 # (C-Name, Datei, Größe in px, Zeichensatz)
 FONTS = [
+    ("R11", "Inter-Regular.ttf", 11, FULL),
     ("R12", "Inter-Regular.ttf", 12, FULL),
     ("R13", "Inter-Regular.ttf", 13, FULL),
     ("R14", "Inter-Regular.ttf", 14, FULL),
@@ -44,6 +45,7 @@ FONTS = [
     ("N32", "Inter-Bold.ttf", 32, NUM),
     ("N34", "Inter-Bold.ttf", 34, NUM),
     ("N44", "Inter-Bold.ttf", 44, NUM),
+    ("N72", "Inter-Bold.ttf", 72, NUM),
 ]
 
 

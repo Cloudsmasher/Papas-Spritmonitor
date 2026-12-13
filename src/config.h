@@ -24,6 +24,7 @@ struct Settings {
   String apSsid, apPass;
   String repo;  // leer = GITHUB_REPO_DEFAULT
   bool czEnabled = true;  // Tschechien-Vergleich (Tank ONO)
+  uint8_t layout = 0;     // Ansicht: 0 = klassisch, 1 = modern
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"

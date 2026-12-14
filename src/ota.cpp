@@ -103,10 +103,9 @@ bool installFromUrl(const String &url, const String &sha256) {
     return false;
   }
   NetworkClient *s = http.getStreamPtr();
-  s->setTimeout(20000);  // readBytes wartet höchstens 20 s auf Daten
   static uint8_t buf[8192];
   int done = 0;
-  uint32_t t0 = millis(), lastLog = 0;
+  uint32_t t0 = millis(), lastLog = 0, lastData = millis();
   const uint32_t MAX_MS = 10UL * 60 * 1000;  // Gesamtlimit, damit ein Tröpfeln nicht ewig läuft
   setStatus("Lade herunter …");
   LOG.printf("[ota] Download %d Bytes\n", total);
@@ -119,13 +118,31 @@ bool installFromUrl(const String &url, const String &sha256) {
       http.end();
       return false;
     }
-    size_t want = total - done < (int)sizeof buf ? total - done : sizeof buf;
-    int n = s->readBytes(buf, want);
-    if (n <= 0) {
-      setStatus("Verbindung unterbrochen – bitte erneut versuchen");
-      LOG.printf("[ota] keine Daten mehr bei %d Bytes\n", done);
-      break;
+    // Nicht readBytes() verwenden: Bei TLS liefert read() -1, sobald gerade nichts
+    // im Puffer liegt, und readBytes() bricht dann sofort ab (Fehler in v1.0.2/v1.0.3).
+    int avail = s->available();
+    if (avail <= 0) {
+      if (!s->connected() || avail < 0) {
+        setStatus("Verbindung unterbrochen – bitte erneut versuchen");
+        LOG.printf("[ota] Verbindung getrennt bei %d Bytes\n", done);
+        break;
+      }
+      if (millis() - lastData > 20000) {
+        setStatus("Keine Daten mehr vom Server – bitte erneut versuchen");
+        LOG.printf("[ota] 20 s keine Daten bei %d Bytes\n", done);
+        break;
+      }
+      delay(5);
+      continue;
     }
+    size_t want = total - done < (int)sizeof buf ? total - done : sizeof buf;
+    if ((size_t)avail < want) want = avail;
+    int n = s->read(buf, want);
+    if (n <= 0) {
+      delay(5);
+      continue;
+    }
+    lastData = millis();
     if (done == 0 && buf[0] != 0xE9) {
       setStatus("Keine gültige Firmware-Datei");
       Update.abort();

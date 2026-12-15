@@ -1227,7 +1227,7 @@ void renderGift(Canvas &c, const GiftView &v) {
   drawQR(c, 551, 157, 208, qr);
   drawText(c, R15, 655, 390, "WLAN-QR-Code", BLACK, CENTER);
 
-  drawText(c, B17, Canvas::W / 2, 450, "Alles andere ist schon eingestellt. Viel Spaß beim günstigen Tanken!", BLUE,
+  drawText(c, B17, Canvas::W / 2, 450, "Alles andere ist schon eingestellt. Viel Spaß beim günstigen Tanken wünscht dir Nino!", BLUE,
            CENTER);
 }
 

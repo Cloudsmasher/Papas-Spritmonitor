@@ -5,6 +5,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 - Läuft eigenständig mit Akku und Deep Sleep, ohne Home Assistant und ohne Server
 - Einrichtung über einen WLAN-Hotspot mit Captive Portal (QR-Code auf dem Display)
 - Updates per Webseite: von GitHub-Releases oder als Datei-Upload, mit Rollback
+- Zwei Ansichten (klassisch/modern), Tank-Tipp aus gelernten Tageszeiten, Ersparnis beim Volltanken, Lieblingstankstelle, Wochenvergleich, Glättewarnung und eigene Termine mit Countdown
 
 ## Bedienung
 
@@ -41,7 +42,7 @@ Vor dem Flashen das Gerät einschalten; schläft es, die grüne Taste drücken.
 
 ## Aufbau
 
-- `src/ui/` – Layout und Logik ohne Hardware (läuft auch am PC): Zeichnen, Schriften, Feiertage, Zeitplan
+- `src/ui/` – Layout und Logik ohne Hardware (läuft auch am PC): Zeichnen, Schriften, Feiertage, Zeitplan, Auswertungen (`insights`)
 - `src/` – Geräte-Code: Hardware, WLAN, Datenquellen, Webportal, Updates
 - `tools/gen_fonts.py` – erzeugt die 1-Bit-Schriften aus Inter (`pip install pillow`)
 

@@ -6,6 +6,11 @@
 enum Fuel : uint8_t { FUEL_E5 = 0, FUEL_E10 = 1, FUEL_DIESEL = 2 };
 const char *fuelLabel(Fuel f);  // "Super E5", "Super E10", "Diesel"
 
+// Tank-Tipp (gelernt aus den Preisen der letzten Tage)
+enum TipKind : uint8_t { TIP_NONE = 0, TIP_LEARN, TIP_NOW, TIP_WAIT, TIP_INFO, TIP_FLAT };
+// Hinweis in der Kopfleiste
+enum BadgeKind : uint8_t { BADGE_NONE = 0, BADGE_HOLIDAY, BADGE_EVENT, BADGE_NINO };
+
 struct StationView {
   char name[48];
   char street[64];
@@ -13,6 +18,8 @@ struct StationView {
   float price;
   int8_t trend;   // -1 günstiger, 0 gleich, +1 teurer
   bool hasTrend;  // false bei neuer Station ohne Vorwert
+  bool fav;       // Lieblingstankstelle
+  int rank;       // echter Rang im Umkreis (1 = günstigste)
 };
 
 struct ForecastDay {
@@ -51,6 +58,22 @@ struct MainView {
   float czPrice;
   char czLabel[24];  // "Natural 95" / "Diesel"
 
+  // Ersparnis beim Volltanken an Platz 1 gegenüber dem Durchschnitt
+  int tankLiters;  // 0 = aus
+  float saveEur;
+  // Wochenvergleich: Ø heute gegenüber dem Mittel der Vortage
+  bool hasWeek;
+  float weekCt;  // < 0 = heute günstiger
+  // Tank-Tipp
+  TipKind tipKind;
+  char tip[96];
+
+  // Hinweis in der Kopfleiste (Feiertag, eigener Termin, Ninos Geburtstag)
+  BadgeKind badgeKind;
+  char badgeName[48];
+  char badgeWhen[24];  // "heute", "morgen", "in 5 Tagen"
+  bool ninoToday;      // heute hat Nino Geburtstag
+
   bool hasDayLow;
   float dayLow;
   int dayLowHour, dayLowMin;
@@ -64,6 +87,8 @@ struct MainView {
   float tmin, tmax;
   int rainProb;
   ForecastDay fc[3];
+  int ice;           // 0 = keine, 1 = Glättegefahr, 2 = Glatteisgefahr
+  char iceText[40];  // "Glättegefahr morgen"
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;
 

@@ -4,9 +4,10 @@
 #pragma once
 #include <Arduino.h>
 
+#include "ui/insights.h"
 #include "ui/model.h"
 
-static const int MAX_STATIONS = 12;
+static const int MAX_STATIONS = 13;  // je Sorte die 4 günstigsten + Lieblingstankstelle
 
 struct StationRec {
   char id[37];
@@ -15,6 +16,7 @@ struct StationRec {
   float dist;
   float price[3];   // E5, E10, Diesel (0 = kein Preis)
   bool open;
+  uint8_t rank[3];  // Rang unter allen geöffneten Stationen im Umkreis (0 = keiner)
 };
 
 struct FuelStats {
@@ -41,6 +43,8 @@ struct WeatherCache {
   bool isDay;
   float tmin, tmax;
   int16_t rainProb;
+  int16_t codeToday;  // Tages-Wettercode (für die Glättewarnung)
+  int16_t fcRain[3];  // Regenwahrscheinlichkeit der nächsten Tage
   int16_t fcCode[3];
   int8_t fcWday[3];
   float fcMin[3], fcMax[3];
@@ -72,6 +76,7 @@ struct Store {
   int64_t lastAttempt;  // UTC-Epoche des letzten Abrufversuchs bei Tankerkönig
   int64_t nextWake;     // UTC-Epoche
   int8_t validated;     // OTA: Firmware hat sich schon als gültig markiert
+  insights::PriceLearn learn;  // gelernte Tankzeiten und Tageswerte (bleibt im Geschenkmodus erhalten)
 };
 
 extern Store store;

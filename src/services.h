@@ -12,10 +12,12 @@ struct PriceResult {
   int n = 0;
   StationRec st[MAX_STATIONS];
   FuelStats stats[3];
+  String stationList;  // alle Stationen im Umkreis als JSON (für die Auswahl der Lieblingstankstelle)
 };
 
 // Holt alle Stationen im Umkreis (type=all, damit KEY1 die Sorte ohne neue Abfrage wechseln kann)
-void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, PriceResult &r);
+// favId: Lieblingstankstelle, wird immer mit übernommen (leer = keine)
+void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, const String &favId, PriceResult &r);
 
 bool fetchWeather(float lat, float lon, WeatherCache &w);
 

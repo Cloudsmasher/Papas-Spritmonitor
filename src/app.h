@@ -2,6 +2,8 @@
 #pragma once
 #include <Arduino.h>
 
+#include "services.h"
+
 namespace app {
 // Normaler Zyklus: WLAN → Zeit → Preise/Wetter → Bild → Deep Sleep. Kehrt nicht zurück.
 // alreadyOnline: WLAN ist schon verbunden (z. B. direkt nach der Einrichtung).
@@ -21,6 +23,13 @@ void drawGiftConfirm();
 
 // Tank ONO abrufen, wenn fällig (alle 2–3 h mit Zufallsanteil) oder force
 void maybeFetchOno(time_t now, bool force = false);
+
+// Ergebnis einer Preisabfrage übernehmen: Trend-Vorwerte, Tagestief, Lernen der
+// Tankzeiten, Stationsliste für das Portal
+void applyPrices(const svc::PriceResult &r, time_t now);
+
+// Liste aller Stationen im Umkreis (JSON) aus der letzten Abfrage
+String stationList();
 
 // Nächste Weckzeit (UTC) für Anzeige/Schlaf
 time_t computeNextWake(time_t now);

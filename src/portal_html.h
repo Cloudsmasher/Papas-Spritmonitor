@@ -11,7 +11,11 @@ static const char PORTAL_HTML[] = R"HTML(<!DOCTYPE html>
 header{background:#141414;color:#fff;padding:14px 18px;display:flex;justify-content:space-between;align-items:baseline}
 header b{font-size:19px}header small{opacity:.7}
 main{max-width:560px;margin:0 auto;padding:14px}
-.tabs{display:flex;gap:6px;margin-bottom:12px}.tabs button{flex:1;background:#fff;color:#141414;border:2px solid #141414;padding:9px 4px;font-weight:600}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}.tabs button{flex:1 1 auto;background:#fff;color:#141414;border:2px solid #141414;padding:9px 6px;font-weight:600;font-size:15px;margin-top:0}
+.ev{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #ddd}.ev:last-child{border-bottom:0}
+.ev .i{font-size:22px;width:30px;text-align:center}.ev .t{flex:1}.ev .t small{color:#555;display:block}
+.ev button{width:auto;margin:0;padding:6px 12px;font-size:15px;background:#fff;color:var(--r);border:2px solid var(--r)}
+.fixed{background:#fbe6e6;border-radius:10px;padding:8px 10px;margin-bottom:6px}
 .tabs button.on{background:#141414;color:#fff}
 .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px #0002}
 h2{font-size:18px;margin:0 0 10px}label{display:block;font-weight:600;margin:12px 0 4px}
@@ -50,7 +54,7 @@ footer b{color:#1e8c3c}
 
 <div id="full">
  <div class="tabs"><button id="t_set" class="on" onclick="tab('set')">Einstellungen</button>
- <button id="t_upd" onclick="tab('upd')">Update</button><button id="t_gift" onclick="tab('gift')">Geschenkmodus</button></div>
+ <button id="t_ev" onclick="tab('ev')">Termine</button><button id="t_upd" onclick="tab('upd')">Update</button><button id="t_gift" onclick="tab('gift')">Geschenkmodus</button></div>
 
  <div id="p_set"><div class="card"><h2>Einstellungen</h2>
   <label for="ssid">WLAN</label><select id="ssid"></select>
@@ -72,6 +76,10 @@ footer b{color:#1e8c3c}
   <div class="hint">Klassisch: schlichte Liste. Modern: Karten mit großen Preisen und Wetterkachel. Beide zeigen dieselben Informationen.</div>
   <label for="intv">Aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
   <label><input type="checkbox" id="night">Nachtpause (keine Updates)</label>
+  <label for="fav">Lieblingstankstelle</label><select id="fav"><option value="">Keine</option></select>
+  <div class="hint" id="fav_h">Wird immer mit Stern angezeigt. Ist sie nicht unter den 4 günstigsten, steht sie auf dem vierten Platz mit ihrem echten Rang.</div>
+  <label for="tank">Tankinhalt in Litern</label><input id="tank" type="number" min="0" max="150">
+  <div class="hint">Für den Hinweis „Volltanken spart …“ bei Platz 1. 0 = ausblenden.</div>
   <label><input type="checkbox" id="cz">Tschechien-Vergleich (Tank ONO) anzeigen</label>
   <div class="hint" id="cz_h"></div>
   <div class="row"><div><label for="nfrom">von</label><input id="nfrom" type="time"></div><div><label for="nto">bis</label><input id="nto" type="time"></div></div>
@@ -81,6 +89,19 @@ footer b{color:#1e8c3c}
   <button onclick="save()">Speichern</button>
   <div id="msg" class="msg"></div>
   <button id="fin" class="hide" onclick="finish()">Fertig – Display aktualisieren</button>
+ </div></div>
+
+ <div id="p_ev" class="hide"><div class="card"><h2>Termine</h2>
+  <p class="hint" style="margin-top:0">Termine erscheinen eine Woche vorher oben im Display, z.&nbsp;B. „Mamas Geburtstag in 3 Tagen“.</p>
+  <div class="ev fixed"><span class="i">🎂</span><span class="t"><b>Ninos Geburtstag</b><small>25. April · jedes Jahr · fest eingebaut, erscheint schon 2 Wochen vorher</small></span></div>
+  <div id="ev_list"></div>
+ </div>
+ <div class="card"><h2>Neuer Termin</h2>
+  <label for="ev_name">Wie heißt der Termin?</label><input id="ev_name" maxlength="30" placeholder="z. B. Mamas Geburtstag">
+  <label for="ev_date">Wann?</label><input id="ev_date" type="date">
+  <label class="chk"><input type="checkbox" id="ev_rep" checked>Jedes Jahr wiederholen</label>
+  <button onclick="evAdd()">Termin hinzufügen</button>
+  <div id="ev_msg" class="msg"></div>
  </div></div>
 
  <div id="p_upd" class="hide"><div class="card"><h2>Firmware-Update</h2>
@@ -124,7 +145,7 @@ const $=id=>document.getElementById(id);
 async function J(u,o){const r=await fetch(u,o);return r.json()}
 function P(u,d){return J(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(d)})}
 function msg(id,t,k){const e=$(id);e.className='msg '+(k||'info');e.style.display=t?'block':'none';e.innerHTML=t}
-function tab(t){for(const x of['set','upd','gift']){$('p_'+x).classList.toggle('hide',x!=t);$('t_'+x).classList.toggle('on',x==t)}}
+function tab(t){for(const x of['set','ev','upd','gift']){$('p_'+x).classList.toggle('hide',x!=t);$('t_'+x).classList.toggle('on',x==t)}}
 function hm(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
 function mh(s){const p=s.split(':');return +p[0]*60+ +p[1]}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -134,12 +155,47 @@ async function load(){
  $('pass_h').textContent=C.hasPass?'Gespeichert – leer lassen, um es zu behalten.':'';
  $('key_h').textContent=C.hasKey?'Gespeichert – leer lassen, um ihn zu behalten.':'Optional – ohne Key startet das Display, zeigt aber keine Preise. Kostenlos unter creativecommons.tankerkoenig.de';
  $('loc').value=C.location;$('loc_h').textContent=C.geoOk?('Gefunden: '+C.place):'';
- $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;$('lay').value=C.layout||0;
+ $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;$('lay').value=C.layout||0;$('tank').value=C.tank;
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
  if(C.mode=='gift'){$('simple').classList.remove('hide');$('advbox').appendChild($('full'));}
- scan(0);
+ scan(0);stations();evLoad();
+}
+async function stations(){
+ let l=[];try{l=await J('/api/stations')}catch(e){}
+ const s=$('fav');s.innerHTML='<option value="">Keine</option>';
+ for(const x of l){const o=document.createElement('option');o.value=x.id;o.textContent=x.t+', '+x.s+' ('+String(x.d.toFixed(1)).replace('.',',')+' km)';o.dataset.n=x.t+', '+x.s;s.appendChild(o)}
+ if(C.fav&&!l.find(x=>x.id==C.fav)){const o=document.createElement('option');o.value=C.fav;o.textContent=(C.favName||'Gespeicherte Tankstelle')+' (gespeichert)';o.dataset.n=C.favName;s.appendChild(o)}
+ s.value=C.fav||'';
+ if(!l.length)$('fav_h').textContent='Die Liste erscheint nach der ersten Preisabfrage.';
+}
+let EV=[];
+const MON=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+function evDate(e){const p=e.date.split('-');const d=+p[2]+'. '+MON[+p[1]-1];return e.yearly?d+' · jedes Jahr':d+' '+p[0]+' · einmalig'}
+function evDraw(){
+ const l=$('ev_list');l.innerHTML='';
+ EV.forEach((e,i)=>{const d=document.createElement('div');d.className='ev';
+  d.innerHTML='<span class="i">'+(e.yearly?'🔁':'📅')+'</span><span class="t"><b>'+esc(e.name)+'</b><small>'+evDate(e)+'</small></span><button onclick="evDel('+i+')">Löschen</button>';l.appendChild(d)});
+}
+async function evLoad(){try{EV=(await J('/api/events')).events||[]}catch(e){EV=[]}evDraw()}
+async function evSave(ok){
+ const r=await P('/api/events',{events:JSON.stringify(EV)});
+ if(!r.ok){msg('ev_msg',esc(r.error),'err');await evLoad();return false}
+ evDraw();msg('ev_msg',ok+' Das Display zeigt es beim nächsten Aktualisieren.','ok');return true;
+}
+async function evAdd(){
+ const name=$('ev_name').value.trim(),date=$('ev_date').value;
+ if(!name){msg('ev_msg','Bitte einen Namen eintragen.','err');return}
+ if(!date){msg('ev_msg','Bitte ein Datum wählen.','err');return}
+ if(EV.length>=12){msg('ev_msg','Es passen höchstens 12 Termine hinein.','err');return}
+ EV.push({name,date,yearly:$('ev_rep').checked});
+ EV.sort((a,b)=>a.date.slice(5).localeCompare(b.date.slice(5)));
+ if(await evSave('„'+esc(name)+'“ gespeichert.')){$('ev_name').value='';$('ev_date').value='';$('ev_rep').checked=true}
+}
+async function evDel(i){
+ if(!confirm('„'+EV[i].name+'“ löschen?'))return;
+ const n=EV[i].name;EV.splice(i,1);await evSave('„'+esc(n)+'“ gelöscht.');
 }
 function fillSel(sel,man,list){
  const cur=C.ssid;sel.innerHTML='';
@@ -157,7 +213,7 @@ async function scan(r){
 function ssidOf(sel,man){return $(sel).value=='__m'?$(man).value.trim():$(sel).value}
 async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
-  rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,night:$('night').checked?1:0,
+  rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,tank:$('tank').value||0,fav:$('fav').value,favn:($('fav').selectedOptions[0]||{dataset:{}}).dataset.n||'',night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim()};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);

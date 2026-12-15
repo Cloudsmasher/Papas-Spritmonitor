@@ -1,5 +1,6 @@
 // Rendert alle Bildschirme mit Beispieldaten als PPM-Bilder (am PC, ohne Display).
 // Bauen und starten: tools/preview/run.sh
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -7,6 +8,7 @@
 #include "../../src/ui/render.h"
 #include "../../src/ui/schedule.h"
 #include "../../src/ui/ono.h"
+#include "../../src/ui/insights.h"
 #include <stdlib.h>
 
 class PpmCanvas : public Canvas {
@@ -67,6 +69,73 @@ static void testSchedule() {
   check(ok, "Weckzeiten: >=5 min, nicht um :00/:30, nicht in der Nacht");
 }
 
+// Simuliert Tage mit Preisen: morgens teuer, abends günstig
+static const int DEV_CT[24] = {0, 0, 0, 0, 0, 0, 6, 6, 6, 6, 3, 3, 3, 3, 3, 3, 3, 0, -4, -4, -4, -4, 0, 0};
+static void simulate(insights::PriceLearn &L, int32_t day0, int days) {
+  for (int d = 0; d < days; d++)
+    for (int h = 6; h < 22; h++)
+      for (int k = 0; k < 2; k++) {
+        float mn = 1.700f + DEV_CT[h] / 100.0f;
+        float mins[3] = {mn, mn - 0.06f, mn - 0.10f}, avgs[3] = {mn + 0.04f, mn - 0.02f, mn - 0.06f};
+        insights::learnAdd(L, day0 + d, h, avgs, mins);
+      }
+}
+
+static void testInsights() {
+  using namespace insights;
+  static PriceLearn L;
+  memset(&L, 0, sizeof L);
+  int32_t day0 = cal::daysFromCivil(2026, 12, 10);
+  TipParams tp{true, 22 * 60, 6 * 60};
+  char t[120];
+  simulate(L, day0, 1);
+  check(tankTip(L, 0, day0 + 1, 10, 1.73f, tp, t, sizeof t) == TIP_LEARN, "Tipp: nach 1 Tag noch Lernphase");
+  memset(&L, 0, sizeof L);
+  simulate(L, day0, 5);
+  int32_t today = day0 + 5;
+  TipKind k = tankTip(L, 0, today, 10, 1.730f, tp, t, sizeof t);
+  printf("       10 Uhr, 1,730: %s\n", t);
+  check(k == TIP_WAIT && strstr(t, "18 Uhr"), "Tipp: morgens teuer -> warten bis 18 Uhr");
+  k = tankTip(L, 0, today, 19, 1.660f, tp, t, sizeof t);
+  printf("       19 Uhr, 1,660: %s\n", t);
+  check(k == TIP_NOW, "Tipp: abends günstig -> jetzt tanken");
+  k = tankTip(L, 0, today, 21, 1.700f, tp, t, sizeof t);
+  printf("       21 Uhr, 1,700: %s\n", t);
+  check(k == TIP_INFO && strstr(t, "18–22 Uhr"), "Tipp: günstige Zeit vorbei -> Hinweis 18–22 Uhr");
+  float wk = 0;
+  check(weekTrend(L, 0, today - 1, 1.70f, wk) && fabsf(wk) < 0.5f, "Wochenvergleich: gleiches Niveau = 0 ct");
+
+  DayWeather dry{3, -3, 10}, snow{73, -2, 80}, frz{66, 0, 60}, warm{63, 6, 90};
+  check(iceWarning(dry, snow, 10, t, sizeof t) == 1 && !strcmp(t, "Glättegefahr morgen"), "Glätte: Schnee morgen");
+  check(iceWarning(frz, dry, 10, t, sizeof t) == 2 && !strcmp(t, "Glatteisgefahr heute"), "Glätte: Eisregen heute");
+  check(iceWarning(warm, dry, 10, t, sizeof t) == 0, "Glätte: Regen bei +6 ° keine Warnung");
+  check(iceWarning(dry, dry, 10, t, sizeof t) == 0, "Glätte: Frost ohne Niederschlag keine Warnung");
+
+  Event ev[MAX_EVENTS];
+  int n = parseEvents("2000-12-24|1|Heiligabend\n2027-05-03|0|Zahnarzt\nkaputt\n", ev, MAX_EVENTS);
+  check(n == 2 && ev[0].yearly && !ev[1].yearly && ev[1].day == 3, "Termine einlesen");
+  MainView v;
+  memset(&v, 0, sizeof v);
+  v.year = 2027; v.month = 4; v.day = 11;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_NINO && !strcmp(v.badgeWhen, "in 14 Tagen"), "Badge: Ninos Geburtstag 14 Tage vorher");
+  v.day = 10;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_NONE, "Badge: 15 Tage vorher noch nichts");
+  v.day = 25;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_NINO && v.ninoToday, "Badge: am 25.4. Ninos Geburtstag heute");
+  v.year = 2026; v.month = 12; v.day = 24;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_EVENT && !strcmp(v.badgeWhen, "heute"), "Badge: eigener Termin heute vor Feiertag morgen");
+  v.year = 2027; v.month = 5; v.day = 1;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_HOLIDAY, "Badge: Feiertag heute vor Termin in 2 Tagen");
+  v.day = 4;
+  fillBadge(v, ev, n);
+  check(v.badgeKind == BADGE_NONE || v.badgeKind == BADGE_HOLIDAY, "Badge: einmaliger Termin danach vorbei");
+}
+
 static void testOno(const char *path) {
   // Ausschnitt im Aufbau der echten Seite (Abruf 10.12.2026)
   const char *snip =
@@ -104,6 +173,7 @@ int main(int argc, char **argv) {
   testCalendar();
   testSchedule();
   testOno(getenv("ONO_HTML"));
+  testInsights();
   static PpmCanvas c;
   char path[512];
 
@@ -128,7 +198,12 @@ int main(int argc, char **argv) {
     v.st[i].distKm = dists[i];
     v.st[i].trend = tr[i];
     v.st[i].hasTrend = i != 3;
+    v.st[i].rank = i + 1;
   }
+  v.tankLiters = 50; v.saveEur = (1.697f - 1.659f) * 50;
+  v.hasWeek = true; v.weekCt = -3;
+  v.tipKind = TIP_WAIT; strcpy(v.tip, "Warten lohnt: ab ca. 18 Uhr meist 7 ct günstiger");
+  insights::fillBadge(v, nullptr, 0);
   v.nOpen = 11; v.avg = 1.697f; v.spanCt = 9;
   v.hasCz = true; v.czPrice = 1.502f; strcpy(v.czLabel, "Natural 95");
   v.hasDayLow = true; v.dayLow = 1.639f; v.dayLowHour = 19; v.dayLowMin = 42;
@@ -191,6 +266,55 @@ int main(int argc, char **argv) {
   ui::renderMainModern(c, x);
   snprintf(path, sizeof path, "%s/modern_extrem.ppm", out);
   c.save(path);
+
+  // Neue Funktionen: Glätte, Lieblingstankstelle, Termine, Ninos Geburtstag, Lernphase
+  struct Shot { const char *name; MainView v; };
+  static Shot shots[6];
+  int ns = 0;
+  {
+    MainView g = v;  // Glättewarnung, Schnee morgen, dazu "Jetzt tanken"
+    g.codeNow = 71; g.tempNow = -1.2f; g.isDay = true;
+    insights::DayWeather td{3, -3, 20}, tm{73, -4, 80};
+    g.ice = insights::iceWarning(td, tm, 14, g.iceText, sizeof g.iceText);
+    g.tipKind = TIP_NOW; strcpy(g.tip, "Jetzt tanken – günstiger wird es heute kaum");
+    g.fc[0] = {5, 73, -4, 0};
+    shots[ns++] = {"glaette", g};
+  }
+  {
+    MainView f = v;  // Lieblingstankstelle auf Platz 7 ersetzt Platz 4
+    strcpy(f.st[3].name, "Aral"); strcpy(f.st[3].street, "Königsbrücker Str. 96");
+    f.st[3].price = 1.769f; f.st[3].rank = 7; f.st[3].fav = true; f.st[3].hasTrend = true; f.st[3].trend = 1;
+    f.st[1].fav = false;
+    f.tipKind = TIP_INFO; strcpy(f.tip, "Meist am günstigsten 18–22 Uhr · jetzt 4 ct darüber");
+    f.weekCt = 2.4f;
+    shots[ns++] = {"favorit", f};
+  }
+  {
+    MainView t = v;  // eigener Termin morgen
+    insights::Event ev[1];
+    insights::parseEvents("1960-12-19|1|Mamas Geburtstag", ev, 1);
+    insights::fillBadge(t, ev, 1);
+    t.tipKind = TIP_LEARN; strcpy(t.tip, "Ich lerne noch die günstigsten Tankzeiten (noch ca. 2 Tage)");
+    t.hasWeek = false;
+    shots[ns++] = {"termin", t};
+  }
+  {
+    MainView b = v;  // 5 Tage vor Ninos Geburtstag
+    b.year = 2027; b.month = 4; b.day = 20; b.wday = 1;
+    insights::fillBadge(b, nullptr, 0);
+    shots[ns++] = {"nino_bald", b};
+    b.day = 25; b.wday = 6;
+    insights::fillBadge(b, nullptr, 0);
+    shots[ns++] = {"nino_heute", b};
+  }
+  for (int i = 0; i < ns; i++) {
+    ui::renderMain(c, shots[i].v);
+    snprintf(path, sizeof path, "%s/neu_%s_klassisch.ppm", out, shots[i].name);
+    c.save(path);
+    ui::renderMainModern(c, shots[i].v);
+    snprintf(path, sizeof path, "%s/neu_%s_modern.ppm", out, shots[i].name);
+    c.save(path);
+  }
 
   // Wetter-Icons
   c.clear(WHITE);

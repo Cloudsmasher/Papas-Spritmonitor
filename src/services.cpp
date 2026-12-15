@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include <algorithm>
+#include <array>
 #include <vector>
 
 #include "hw.h"
@@ -60,7 +61,7 @@ static float priceOf(JsonVariantConst v) {
   return 0;  // false / null = kein Preis
 }
 
-void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, PriceResult &r) {
+void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, const String &favId, PriceResult &r) {
   char url[256];
   snprintf(url, sizeof url,
            "https://creativecommons.tankerkoenig.de/json/list.php?lat=%.5f&lng=%.5f&rad=%d&type=all&apikey=%s", lat,
@@ -132,8 +133,9 @@ void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, Price
     }
     st.avg = st.nOpen ? (float)(sum / st.nOpen) : 0;
   }
-  // je Sorte die 4 günstigsten (plus Reserve) übernehmen
+  // je Sorte die 4 günstigsten übernehmen; Rang jeder Station merken
   std::vector<int> chosen;
+  std::vector<std::array<uint8_t, 3>> rank(all.size(), {0, 0, 0});
   for (int fu = 0; fu < 3; fu++) {
     std::vector<int> idx;
     for (int i = 0; i < (int)all.size(); i++)
@@ -142,8 +144,38 @@ void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, Price
       if (all[a].p[fu] != all[b].p[fu]) return all[a].p[fu] < all[b].p[fu];
       return all[a].dist < all[b].dist;
     });
+    for (int k = 0; k < (int)idx.size(); k++) rank[idx[k]][fu] = k < 255 ? k + 1 : 255;
     for (int k = 0; k < (int)idx.size() && k < 4; k++)
       if (std::find(chosen.begin(), chosen.end(), idx[k]) == chosen.end()) chosen.push_back(idx[k]);
+  }
+  // Lieblingstankstelle immer mitnehmen
+  if (favId.length())
+    for (int i = 0; i < (int)all.size(); i++)
+      if (favId == (all[i].o["id"] | "") && std::find(chosen.begin(), chosen.end(), i) == chosen.end())
+        chosen.push_back(i);
+
+  // Liste aller Stationen (nach Entfernung) für die Auswahl im Portal
+  {
+    std::vector<int> byDist;
+    for (int i = 0; i < (int)all.size(); i++) byDist.push_back(i);
+    std::sort(byDist.begin(), byDist.end(), [&](int a, int b) { return all[a].dist < all[b].dist; });
+    JsonDocument ld;
+    JsonArray arr = ld.to<JsonArray>();
+    for (int k = 0; k < (int)byDist.size() && k < 40; k++) {
+      JsonObjectConst s = all[byDist[k]].o;
+      JsonObject o = arr.add<JsonObject>();
+      o["id"] = s["id"] | "";
+      String brand = s["brand"] | "";
+      brand.trim();
+      o["t"] = brand.length() ? brand : prettify(s["name"] | "");
+      String street = prettify(s["street"] | "");
+      String hn = s["houseNumber"] | "";
+      hn.trim();
+      if (hn.length()) street += " " + hn;
+      o["s"] = street;
+      o["d"] = all[byDist[k]].dist;
+    }
+    serializeJson(ld, r.stationList);
   }
   r.n = 0;
   for (int i : chosen) {
@@ -162,7 +194,10 @@ void fetchPrices(float lat, float lon, int radiusKm, const String &apiKey, Price
     if (hn.length()) street += " " + hn;
     copyStr(d.street, sizeof d.street, street);
     d.dist = all[i].dist;
-    for (int fu = 0; fu < 3; fu++) d.price[fu] = all[i].p[fu];
+    for (int fu = 0; fu < 3; fu++) {
+      d.price[fu] = all[i].p[fu];
+      d.rank[fu] = rank[i][fu];
+    }
     d.open = all[i].open;
   }
   LOG.printf("[tk] %u Stationen, %d übernommen\n", (unsigned)all.size(), r.n);
@@ -200,6 +235,7 @@ bool fetchWeather(float lat, float lon, WeatherCache &w) {
   w.tmin = d["temperature_2m_min"][0] | 0.0f;
   w.tmax = d["temperature_2m_max"][0] | 0.0f;
   w.rainProb = d["precipitation_probability_max"][0] | 0;
+  w.codeToday = d["weather_code"][0] | 0;
   hm(d["sunrise"][0] | "", w.sunriseH, w.sunriseM);
   hm(d["sunset"][0] | "", w.sunsetH, w.sunsetM);
   for (int i = 0; i < 3; i++) {
@@ -209,6 +245,7 @@ bool fetchWeather(float lat, float lon, WeatherCache &w) {
     w.fcCode[i] = d["weather_code"][i + 1] | 0;
     w.fcMin[i] = d["temperature_2m_min"][i + 1] | 0.0f;
     w.fcMax[i] = d["temperature_2m_max"][i + 1] | 0.0f;
+    w.fcRain[i] = d["precipitation_probability_max"][i + 1] | 0;
   }
   w.fetched = time(nullptr);
   return true;

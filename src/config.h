@@ -25,6 +25,9 @@ struct Settings {
   String repo;  // leer = GITHUB_REPO_DEFAULT
   bool czEnabled = true;  // Tschechien-Vergleich (Tank ONO)
   uint8_t layout = 0;     // Ansicht: 0 = klassisch, 1 = modern
+  uint8_t tankLiters = 50;  // für die Ersparnis-Anzeige, 0 = aus
+  String favId, favName;    // Lieblingstankstelle (Tankerkönig-ID), leer = keine
+  String events;            // eigene Termine, Format siehe insights::parseEvents
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"

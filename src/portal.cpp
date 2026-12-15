@@ -16,6 +16,7 @@
 #include "portal_html.h"
 #include "services.h"
 #include "store.h"
+#include "ui/insights.h"
 #include "version.h"
 
 namespace portal {
@@ -125,6 +126,9 @@ static void handleConfig() {
   d["repo"] = cfg.repo;
   d["cz"] = cfg.czEnabled;
   d["layout"] = cfg.layout;
+  d["tank"] = cfg.tankLiters;
+  d["fav"] = cfg.favId;
+  d["favName"] = cfg.favName;
   {
     const OnoCache &o = store.ono;
     auto eur = [](float p) {
@@ -217,6 +221,11 @@ static void handleSave() {
     cfg.nightEnabled = server.arg("night") == "1";
     cfg.czEnabled = server.arg("cz") == "1";
     cfg.layout = server.arg("lay") == "1" ? 1 : 0;
+    int tank = server.arg("tank").toInt();
+    if (tank < 0 || tank > 150) return sendErr("Der Tankinhalt muss zwischen 0 und 150 Litern liegen.");
+    cfg.tankLiters = tank;
+    cfg.favId = server.arg("fav");
+    cfg.favName = cfg.favId.length() ? server.arg("favn") : String();
     int nf = server.arg("nfrom").toInt(), nt = server.arg("nto").toInt();
     if (nf >= 0 && nf < 1440) cfg.nightFrom = nf;
     if (nt >= 0 && nt < 1440) cfg.nightTo = nt;
@@ -234,6 +243,58 @@ static void handleSave() {
   jobNeedConnect = mode != MODE_MAINT || wifiChanged || WiFi.status() != WL_CONNECTED;
   setStatus("busy", "Gespeichert. Verbinde mit „" + ssid + "“ …");
   job = JOB_APPLY;
+  sendOk();
+}
+
+// Stationen im Umkreis aus der letzten Preisabfrage (für die Lieblingstankstelle)
+static void handleStations() {
+  touch();
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", app::stationList());
+}
+
+// Eigene Termine: Ninos Geburtstag ist fest eingebaut und steht nicht in der Liste
+static void handleEventsGet() {
+  touch();
+  JsonDocument d;
+  JsonArray a = d["events"].to<JsonArray>();
+  static insights::Event ev[insights::MAX_EVENTS];
+  int n = insights::parseEvents(cfg.events.c_str(), ev, insights::MAX_EVENTS);
+  for (int i = 0; i < n; i++) {
+    JsonObject o = a.add<JsonObject>();
+    char date[24];
+    snprintf(date, sizeof date, "%04u-%02u-%02u", ev[i].year, ev[i].month, ev[i].day);
+    o["date"] = date;
+    o["yearly"] = ev[i].yearly;
+    o["name"] = ev[i].name;
+  }
+  d["max"] = insights::MAX_EVENTS;
+  sendJson(d);
+}
+
+static void handleEventsSave() {
+  touch();
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("events")) || !in.is<JsonArray>()) return sendErr("Ungültige Daten.");
+  String out;
+  int n = 0;
+  for (JsonObjectConst o : in.as<JsonArrayConst>()) {
+    if (n >= insights::MAX_EVENTS) return sendErr("Höchstens " + String(insights::MAX_EVENTS) + " Termine.");
+    String date = o["date"] | "", name = o["name"] | "";
+    name.replace("|", "/");
+    name.replace("\n", " ");
+    name.replace("\r", " ");
+    name.trim();
+    if (!name.length()) return sendErr("Bitte jedem Termin einen Namen geben.");
+    if (name.length() > 38) return sendErr("Der Name „" + name + "“ ist zu lang, bitte etwas kürzer.");
+    if (date.length() != 10 || date[4] != '-' || date[7] != '-') return sendErr("Bitte ein Datum für „" + name + "“ wählen.");
+    int m = date.substring(5, 7).toInt(), dd = date.substring(8, 10).toInt();
+    if (m < 1 || m > 12 || dd < 1 || dd > 31) return sendErr("Ungültiges Datum bei „" + name + "“.");
+    out += date + "|" + ((o["yearly"] | true) ? "1" : "0") + "|" + name + "\n";
+    n++;
+  }
+  cfg.events = out;
+  configSave();
   sendOk();
 }
 
@@ -439,6 +500,9 @@ static void startServer() {
   server.on("/api/scan", HTTP_GET, handleScan);
   server.on("/api/save", HTTP_POST, handleSave);
   server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/stations", HTTP_GET, handleStations);
+  server.on("/api/events", HTTP_GET, handleEventsGet);
+  server.on("/api/events", HTTP_POST, handleEventsSave);
   server.on("/api/finish", HTTP_POST, handleFinish);
   server.on("/api/ota/check", HTTP_POST, handleOtaCheck);
   server.on("/api/ota/install", HTTP_POST, handleOtaInstall);
@@ -501,7 +565,7 @@ static void doApply() {
     r = svc::PriceResult();
     time_t now = time(nullptr);
     store.lastAttempt = now;
-    svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, r);
+    svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, cfg.favId, r);
     if (r.err == ERR_KEY) {
       setStatus("fail", "Der Tankerkönig-API-Key wurde abgelehnt. Bitte prüfen (oder das Feld leer lassen).");
       storeSave();
@@ -513,11 +577,7 @@ static void doApply() {
       return;
     }
     // Ergebnis übernehmen, damit der erste Zyklus nicht sofort erneut abfragt
-    store.nPrev = 0;
-    store.nStations = r.n;
-    memcpy(store.st, r.st, sizeof(StationRec) * r.n);
-    memcpy(store.stats, r.stats, sizeof store.stats);
-    store.fetched = now;
+    app::applyPrices(r, now);
     store.lastError = ERR_NONE;
     store.errorMsg[0] = 0;
     storeSave();

@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include <Preferences.h>
 #include <WiFi.h>
 
 #include <algorithm>
@@ -56,7 +57,39 @@ void maybeFetchOno(time_t now, bool force) {
   o.nextDue = now + base + (int64_t)(esp_random() % (60 * 60)) + (esp_random() % 60);
 }
 
-static void applyPrices(const svc::PriceResult &r, time_t now) {
+// Kennung für Ort und Umkreis: ändert sie sich, werden die Tankzeiten neu gelernt
+static uint32_t learnKey() {
+  int32_t a = (int32_t)lroundf(cfg.lat * 1000), b = (int32_t)lroundf(cfg.lon * 1000);
+  return (uint32_t)a * 2654435761u ^ (uint32_t)b * 40503u ^ cfg.radiusKm;
+}
+
+String stationList() {
+  Preferences p;
+  p.begin("stl", true);
+  size_t n = p.getBytesLength("list");
+  String s;
+  if (n) {
+    char *buf = (char *)malloc(n + 1);
+    if (buf) {
+      p.getBytes("list", buf, n);
+      buf[n] = 0;
+      s = buf;
+      free(buf);
+    }
+  }
+  p.end();
+  return s.length() ? s : String("[]");
+}
+
+static void saveStationList(const String &list) {
+  if (!list.length() || list == stationList()) return;  // Flash schonen
+  Preferences p;
+  p.begin("stl", false);
+  p.putBytes("list", list.c_str(), list.length());
+  p.end();
+}
+
+void applyPrices(const svc::PriceResult &r, time_t now) {
   // Vorwerte für die Trendpfeile sichern
   if (store.fetched) {
     store.nPrev = store.nStations;
@@ -87,6 +120,19 @@ static void applyPrices(const svc::PriceResult &r, time_t now) {
       memcpy(d.name, best->title, sizeof d.name);
     }
   }
+
+  // Tankzeiten lernen (je Sorte günstigster Preis und Durchschnitt im Umkreis)
+  if (store.learn.key != learnKey()) {
+    memset(&store.learn, 0, sizeof store.learn);
+    store.learn.key = learnKey();
+  }
+  float avg[3], mn[3];
+  for (int fu = 0; fu < 3; fu++) {
+    avg[fu] = r.stats[fu].nOpen ? r.stats[fu].avg : 0;
+    mn[fu] = r.stats[fu].nOpen ? r.stats[fu].minP : 0;
+  }
+  insights::learnAdd(store.learn, today, (int)((ln % 86400) / 3600), avg, mn);
+  saveStationList(r.stationList);
 }
 
 static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, const String &ip) {
@@ -145,9 +191,21 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     idx[j + 1] = x;
   }
   v.nStations = n < 4 ? n : 4;
+  // Lieblingstankstelle: steht sie nicht unter den 4 günstigsten, ersetzt sie Platz 4
+  if (cfg.favId.length()) {
+    for (int k = 0; k < n; k++)
+      if (cfg.favId == store.st[idx[k]].id) {
+        if (k >= 4) {
+          idx[3] = idx[k];
+        }
+        break;
+      }
+  }
   for (int k = 0; k < v.nStations; k++) {
     const StationRec &s = store.st[idx[k]];
     StationView &o = v.st[k];
+    o.rank = s.rank[fu] ? s.rank[fu] : k + 1;
+    o.fav = cfg.favId.length() && cfg.favId == s.id;
     snprintf(o.name, sizeof o.name, "%s", s.title);
     snprintf(o.street, sizeof o.street, "%s", s.street);
     o.distKm = s.dist;
@@ -166,6 +224,27 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   v.avg = st.avg;
   v.spanCt = (st.maxP - st.minP) * 100.0f;
 
+  int64_t lnow = localEpoch(now);
+  int32_t today = (int32_t)(lnow / 86400);
+  int hourNow = (int)((lnow % 86400) / 3600);
+  // Ersparnis beim Volltanken an Platz 1 gegenüber dem Durchschnitt
+  v.tankLiters = cfg.tankLiters;
+  if (v.nStations > 0 && st.nOpen > 1) v.saveEur = (st.avg - v.st[0].price) * cfg.tankLiters;
+  // Wochenvergleich und Tank-Tipp (nur mit aktuellen Daten, höchstens 2 h alt)
+  if (v.hasData && st.nOpen > 0) {
+    v.hasWeek = insights::weekTrend(store.learn, fu, today, st.avg, v.weekCt);
+    if (now - store.fetched < 2 * 3600) {
+      insights::TipParams tp{cfg.nightEnabled, cfg.nightFrom, cfg.nightTo};
+      v.tipKind = insights::tankTip(store.learn, fu, today, hourNow, st.minP, tp, v.tip, sizeof v.tip);
+    }
+  }
+  // Hinweis in der Kopfleiste: Ninos Geburtstag, eigene Termine, Feiertage
+  {
+    static insights::Event ev[insights::MAX_EVENTS];
+    int ne = insights::parseEvents(cfg.events.c_str(), ev, insights::MAX_EVENTS);
+    insights::fillBadge(v, ev, ne);
+  }
+
   // Tschechien-Vergleich: nur gültige Werte jünger als 24 h
   const OnoCache &o = store.ono;
   float cz = fu == FUEL_DIESEL ? o.diesel : o.natural95;
@@ -175,7 +254,6 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     snprintf(v.czLabel, sizeof v.czLabel, "%s", fu == FUEL_DIESEL ? "Diesel" : "Natural 95");
   }
 
-  int32_t today = (int32_t)(localEpoch(now) / 86400);
   const DayLow &dl = store.low[fu];
   if (dl.day == today) {
     v.hasDayLow = true;
@@ -195,6 +273,8 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     v.tmax = w.tmax;
     v.rainProb = w.rainProb;
     for (int i = 0; i < 3; i++) v.fc[i] = {w.fcWday[i], w.fcCode[i], w.fcMin[i], w.fcMax[i]};
+    insights::DayWeather td{w.codeToday, w.tmin, w.rainProb}, tm{w.fcCode[0], w.fcMin[0], w.fcRain[0]};
+    v.ice = insights::iceWarning(td, tm, hourNow, v.iceText, sizeof v.iceText);
     v.hasSun = true;
     v.sunriseH = w.sunriseH;
     v.sunriseM = w.sunriseM;
@@ -243,7 +323,7 @@ void runCycle(bool alreadyOnline) {
       store.lastAttempt = now;
       static svc::PriceResult r;
       r = svc::PriceResult();
-      svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, r);
+      svc::fetchPrices(cfg.lat, cfg.lon, cfg.radiusKm, cfg.apiKey, cfg.favId, r);
       if (r.err == ERR_NONE) {
         applyPrices(r, now);
         store.lastError = ERR_NONE;

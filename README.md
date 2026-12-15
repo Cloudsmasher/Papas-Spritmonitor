@@ -5,7 +5,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 - Läuft eigenständig mit Akku und Deep Sleep, ohne Home Assistant und ohne Server
 - Einrichtung über einen WLAN-Hotspot mit Captive Portal (QR-Code auf dem Display)
 - Updates per Webseite: von GitHub-Releases oder als Datei-Upload, mit Rollback
-- Zwei Ansichten (klassisch/modern), Tank-Tipp aus gelernten Tageszeiten, Ersparnis beim Volltanken, Lieblingstankstelle, Wochenvergleich, Glättewarnung und eigene Termine mit Countdown
+- Zwei Ansichten (klassisch/modern), Tank-Tipp aus gelernten Tageszeiten, Ersparnis beim Volltanken, Lieblingstankstelle, Wochenvergleich, Glättewarnung, eigene Termine mit Countdown und Schichtplan (Tank-Tipp vor der Schicht, Wetter für Hin- und Heimweg)
 
 ## Bedienung
 

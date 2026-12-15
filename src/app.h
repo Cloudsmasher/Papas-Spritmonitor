@@ -31,6 +31,9 @@ void applyPrices(const svc::PriceResult &r, time_t now);
 // Liste aller Stationen im Umkreis (JSON) aus der letzten Abfrage
 String stationList();
 
+// true, wenn in den nächsten 3 Stunden eine Schicht beginnt (Aktualisierung trotz Nachtpause)
+bool preShiftWindow(time_t now);
+
 // Nächste Weckzeit (UTC) für Anzeige/Schlaf
 time_t computeNextWake(time_t now);
 }  // namespace app

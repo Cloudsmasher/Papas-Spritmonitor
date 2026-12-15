@@ -38,8 +38,9 @@ struct TipParams {
 
 // Tank-Tipp für die Sorte f. minNow = günstigster Preis jetzt.
 // Liefert die Art (TIP_…) und den Text.
+// deadlineHour: "Warten lohnt" nur bis zu dieser Stunde (z. B. Schichtbeginn), 24 = ganzer Tag
 TipKind tankTip(const PriceLearn &L, int f, int32_t day, int hour, float minNow, const TipParams &p, char *out,
-                int outSize);
+                int outSize, int deadlineHour = 24);
 
 // Durchschnitt heute gegenüber dem Mittel der Vortage (bis 7 Tage, mindestens 3).
 // diffCt < 0 = heute günstiger.
@@ -54,6 +55,44 @@ struct DayWeather {
 };
 // 0 = keine Warnung, 1 = Glättegefahr, 2 = Glatteisgefahr. out z. B. "Glättegefahr morgen"
 int iceWarning(const DayWeather &today, const DayWeather &tomorrow, int hourNow, char *out, int outSize);
+
+// ---------------------------------------------------------------- Schichtplan
+
+static const int MAX_SHIFT_RULES = 4;   // regelmäßige Schichten (Wochentage + Uhrzeit)
+static const int MAX_SHIFT_DATES = 16;  // einzelne Schichten und freie Tage
+
+struct ShiftRule {
+  uint8_t mask;            // Bit 0 = Montag … Bit 6 = Sonntag
+  uint16_t start, end;     // Minuten seit Mitternacht; end <= start = über Mitternacht
+};
+struct ShiftDate {
+  int32_t day;             // Tage seit 1970
+  uint16_t start, end;
+  bool off;                // true = an diesem Tag frei (regelmäßige Schicht fällt aus)
+};
+struct ShiftPlan {
+  int nRules, nDates;
+  ShiftRule rules[MAX_SHIFT_RULES];
+  ShiftDate dates[MAX_SHIFT_DATES];
+};
+struct Shift {
+  int64_t start, end;      // lokale Zeit in Minuten seit 1970
+};
+
+// Format je Zeile: "W|Maske|Beginn|Ende" oder "D|JJJJ-MM-TT|Beginn|Ende|frei" (Zeiten in Minuten)
+void parseShifts(const char *text, ShiftPlan &plan);
+// Schicht, die an diesem Tag beginnt (Einzeltermin vor Regel). false = keine
+bool shiftOnDay(const ShiftPlan &plan, int32_t day, Shift &out);
+// Nächste Schicht, die noch nicht vorbei ist (läuft gerade oder beginnt in den nächsten 8 Tagen)
+bool nextShift(const ShiftPlan &plan, int64_t nowMin, Shift &out);
+
+// Wetter zu einer Fahrtzeit: 0 = unkritisch, 1 = Regen/Schnee, 2 = Glätte
+struct HourWx {
+  int temp, code, prob;
+};
+int tripLevel(const HourWx &w);
+// "Glätte!", "Schnee", "Regen 40 %", "trocken"
+void tripCond(const HourWx &w, char *out, int outSize);
 
 // ---------------------------------------------------------------- Termine
 
@@ -70,7 +109,9 @@ struct Event {
 int parseEvents(const char *text, Event *out, int max);
 
 // Wählt, was in der Kopfleiste als Hinweis erscheint: Ninos Geburtstag (14 Tage vorher),
-// eigene Termine und Feiertage (7 Tage vorher). Füllt v.badge* und v.ninoToday.
-void fillBadge(MainView &v, const Event *ev, int nEv);
+// die nächste Schicht (heute/morgen), eigene Termine und Feiertage (7 Tage vorher).
+// shift/nowMin: nächste Schicht und lokale Zeit in Minuten (shift = nullptr: keine).
+// Füllt v.badge* und v.ninoToday.
+void fillBadge(MainView &v, const Event *ev, int nEv, const Shift *shift = nullptr, int64_t nowMin = 0);
 
 }  // namespace insights

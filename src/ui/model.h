@@ -9,7 +9,7 @@ const char *fuelLabel(Fuel f);  // "Super E5", "Super E10", "Diesel"
 // Tank-Tipp (gelernt aus den Preisen der letzten Tage)
 enum TipKind : uint8_t { TIP_NONE = 0, TIP_LEARN, TIP_NOW, TIP_WAIT, TIP_INFO, TIP_FLAT };
 // Hinweis in der Kopfleiste
-enum BadgeKind : uint8_t { BADGE_NONE = 0, BADGE_HOLIDAY, BADGE_EVENT, BADGE_NINO };
+enum BadgeKind : uint8_t { BADGE_NONE = 0, BADGE_HOLIDAY, BADGE_EVENT, BADGE_NINO, BADGE_SHIFT };
 
 struct StationView {
   char name[48];
@@ -71,7 +71,7 @@ struct MainView {
   // Hinweis in der Kopfleiste (Feiertag, eigener Termin, Ninos Geburtstag)
   BadgeKind badgeKind;
   char badgeName[48];
-  char badgeWhen[24];  // "heute", "morgen", "in 5 Tagen"
+  char badgeWhen[40];  // "heute", "morgen", "in 5 Tagen"
   bool ninoToday;      // heute hat Nino Geburtstag
 
   bool hasDayLow;
@@ -88,6 +88,12 @@ struct MainView {
   int rainProb;
   ForecastDay fc[3];
   int ice;           // 0 = keine, 1 = Glättegefahr, 2 = Glatteisgefahr
+  // Wetter für Hin- und Rückweg zur nächsten Schicht
+  int nTrips;  // 0 = keine Schicht in Sicht, 1 = nur Heimweg (Schicht läuft), 2 = beide
+  char tripLabel[2][32];  // "Hinweg Sa 22 Uhr", "Heimweg So 6 Uhr"
+  int tripTemp[2];
+  char tripCond[2][24];   // "Glätte!", "Regen 40 %", "trocken"
+  uint8_t tripLevel[2];   // 0 unkritisch, 1 Regen/Schnee, 2 Glätte
   char iceText[40];  // "Glättegefahr morgen"
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;

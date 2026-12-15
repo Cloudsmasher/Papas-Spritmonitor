@@ -394,8 +394,22 @@ static void badgeText(const MainView &v, char *out, int n) {
 }
 
 static void badgeColors(BadgeKind k, Color &bg, Color &fg) {
-  bg = k == BADGE_NINO ? RED : (k == BADGE_EVENT ? BLUE : YELLOW);
-  fg = k == BADGE_HOLIDAY ? BLACK : WHITE;
+  bg = k == BADGE_NINO ? RED : (k == BADGE_EVENT ? BLUE : (k == BADGE_SHIFT ? WHITE : YELLOW));
+  fg = (k == BADGE_HOLIDAY || k == BADGE_SHIFT) ? BLACK : WHITE;
+}
+
+// Fahrtwetter-Zeile: "Hinweg Fr 22 Uhr" links, "2° · Glätte!" rechts
+static void tripLine(Canvas &c, const MainView &v, int k, int x0, int x1, int base, const Font &lf,
+                     const Font &vf) {
+  char t[12];
+  fmtTemp((float)v.tripTemp[k], t, sizeof t);
+  Color cc = v.tripLevel[k] == 2 ? RED : (v.tripLevel[k] == 1 ? BLUE : BLACK);
+  Run r[] = {{&vf, t, BLACK}, {&lf, "  ", BLACK}, {&vf, v.tripCond[k], cc}};
+  int wr = runsWidth(r, 3);
+  drawRuns(c, x1 - wr, base, r, 3);
+  char fit[40];
+  fitText(lf, v.tripLabel[k], x1 - wr - 8 - x0, fit, sizeof fit);
+  drawText(c, lf, x0, base, fit, BLACK);
 }
 
 // "Volltanken (50 l): 1,90 € günstiger als Ø"
@@ -480,7 +494,7 @@ static void header(Canvas &c, const MainView &v) {
     badgeText(v, buf, sizeof buf);
     Color bg, fg;
     badgeColors(v.badgeKind, bg, fg);
-    int icon = v.badgeKind == BADGE_NINO ? 24 : 0;
+    int icon = (v.badgeKind == BADGE_NINO || v.badgeKind == BADGE_SHIFT) ? 24 : 0;
     int left = x + 16, avail = rightEdge - left;
     int bw = avail < 236 ? avail : 236;
     int tw = textWidth(B14, buf) + icon;
@@ -492,7 +506,8 @@ static void header(Canvas &c, const MainView &v) {
       fitText(B14, buf, bw - 14 - icon, fit, sizeof fit);
       int fw = textWidth(B14, fit) + icon;
       int tx = bxx + (bw - fw) / 2;
-      if (icon) cakeIcon(c, tx + 10, 28, WHITE, YELLOW);
+      if (v.badgeKind == BADGE_NINO) cakeIcon(c, tx + 10, 28, WHITE, YELLOW);
+      else if (icon) moon(c, tx + 10, 27, 8);
       drawText(c, B14, tx + icon, 33, fit, fg);
     }
   }
@@ -736,6 +751,26 @@ static void rightColumn(Canvas &c, const MainView &v) {
   }
   c.hline(RX, yy + 14, RR - RX, BLACK);
   yy += 38;
+  if (v.nTrips || v.ice) {
+    // kompakt in einer Zeile, darunter Fahrtwetter und Glättewarnung
+    char nx[24] = "", np[40] = "";
+    if (v.hasNext) snprintf(nx, sizeof nx, "Nächstes ~%02d:%02d", v.nextH, v.nextM);
+    if (v.nightEnabled)
+      snprintf(np, sizeof np, "%sNachtpause %d–%d", v.hasNext ? " · " : "", v.nightFromH, v.nightToH);
+    snprintf(buf, sizeof buf, "%s%s", nx, np);
+    char fit[96];
+    fitText(R12, buf, RR - RX, fit, sizeof fit);
+    drawText(c, R12, RX, yy - 4, fit, BLACK);
+    if (v.nTrips) {
+      int y0 = yy + 4, h = v.ice ? 36 : 66;
+      c.roundRect(RX, y0, RR - RX, h, 7, BLUE, 2);
+      int pitch = v.ice ? 16 : 22;
+      int base = v.ice ? y0 + 15 : (v.nTrips == 2 ? y0 + 26 : y0 + 38);
+      if (!v.ice) drawText(c, B12, RX + 8, y0 + 14, "Wetter für den Weg zur Schicht", BLUE);
+      if (!v.ice && v.nTrips == 2) base += 4;
+      for (int k = 0; k < v.nTrips; k++) tripLine(c, v, k, RX + 8, RR - 8, base + k * pitch, R13, B13);
+    }
+  } else {
   if (v.hasNext) {
     snprintf(buf, sizeof buf, "Nächstes Update ~%02d:%02d", v.nextH, v.nextM);
     drawText(c, R13, RX, yy, buf, BLACK);
@@ -745,6 +780,7 @@ static void rightColumn(Canvas &c, const MainView &v) {
     snprintf(buf, sizeof buf, "Nachtpause %02d:%02d – %02d:%02d", v.nightFromH, v.nightFromM, v.nightToH,
              v.nightToM);
     drawText(c, R13, RX, yy, buf, BLACK);
+  }
   }
   // Glättewarnung unten in der Spalte
   if (v.ice) {
@@ -953,6 +989,7 @@ static void header(Canvas &c, const MainView &v) {
       }
       if (v.badgeKind == BADGE_NINO) cakeIcon(c, px + 17, 27, WHITE, YELLOW);
       else if (v.badgeKind == BADGE_EVENT) fillStar(c, px + 17, 27, 8.5f, 3.6f, WHITE);
+      else if (v.badgeKind == BADGE_SHIFT) moon(c, px + 17, 27, 8);
       else if (strstr(v.badgeName, "Weihnacht")) treeIcon(c, px + 17, 26, BLACK);
       else fillStar(c, px + 17, 27, 8.5f, 3.6f, BLACK);
     }
@@ -1209,47 +1246,55 @@ static void weatherCard(Canvas &c, const MainView &v) {
   }
 }
 
-static void forecast(Canvas &c, const MainView &v) {
+static void forecast(Canvas &c, const MainView &v, int y, int h) {
   if (!v.hasWeather) return;
-  const int y = 262, h = 90, gap = 7;
+  const int gap = 7;
+  bool low = h < 80;  // flache Kacheln, wenn die Fahrtkachel Platz braucht
   int w = (WR - WX - 2 * gap) / 3;
   for (int i = 0; i < 3; i++) {
     int x0 = WX + i * (w + gap), cx = x0 + w / 2;
     c.roundRect(x0, y, w, h, 10, BLACK, 1);
-    drawText(c, B15, cx, y + 21, cal::WEEKDAY_SHORT[v.fc[i].wday], BLACK, CENTER);
-    drawWeatherIcon(c, cx, y + 47, 38, v.fc[i].code, true);
+    drawText(c, B15, cx, y + (low ? 16 : 21), cal::WEEKDAY_SHORT[v.fc[i].wday], BLACK, CENTER);
+    drawWeatherIcon(c, cx, y + (low ? 31 : 47), low ? 24 : 38, v.fc[i].code, true);
     char a[12], b[12];
     fmtTemp(v.fc[i].tmin, a, sizeof a);
     fmtTemp(v.fc[i].tmax, b, sizeof b);
     Run r[] = {{&B14, a, BLUE}, {&R14, " / ", BLACK}, {&B14, b, RED}};
-    drawRuns(c, cx, y + 81, r, 3, CENTER);
+    drawRuns(c, cx, y + h - 9, r, 3, CENTER);
   }
 }
 
-static void infoTile(Canvas &c, const MainView &v) {
-  const int y = 358, h = 94;
+static void tripTile(Canvas &c, const MainView &v, int y, int h) {
+  c.roundRect(WX, y, WR - WX, h, 10, BLUE, 2);
+  int base = v.nTrips == 2 ? y + 19 : y + h / 2 + 5;
+  for (int k = 0; k < v.nTrips; k++) tripLine(c, v, k, WX + 12, WR - 12, base + k * 18, R14, B14);
+}
+
+static void infoTile(Canvas &c, const MainView &v, int y, int h) {
   c.roundRect(WX, y, WR - WX, h, 10, BLACK, 1);
+  bool low = h < 80;
+  int p = low ? 22 : 28, b0 = low ? 20 : 25;  // Zeilenabstand, erste Grundlinie
   int ix = WX + 18, tx = WX + 34;
   if (v.hasSun) {
-    sun(c, ix, y + 20, 5);
+    sun(c, ix, y + b0 - 5, low ? 4 : 5);
     char a[8], b[8];
     snprintf(a, sizeof a, "%02d:%02d", v.sunriseH, v.sunriseM);
     snprintf(b, sizeof b, "%02d:%02d", v.sunsetH, v.sunsetM);
     Run r[] = {{&R13, "Aufgang ", BLACK}, {&B13, a, BLACK}, {&R13, " · Untergang ", BLACK}, {&B13, b, BLACK}};
-    drawRuns(c, tx, y + 25, r, 4);
+    drawRuns(c, tx, y + b0, r, 4);
   }
   if (v.hasRoom) {
-    houseIcon(c, ix, y + 48, BLACK);
+    houseIcon(c, ix, y + b0 + p - 2, BLACK);
     char t[16], hm[24];
     snprintf(t, sizeof t, "%.1f°", v.roomT);
     for (char *q = t; *q; q++)
       if (*q == '.') *q = ',';
     snprintf(hm, sizeof hm, " · %d %% Feuchte", (int)lroundf(v.roomH));
     Run r[] = {{&R13, "Raum ", BLACK}, {&B13, t, BLACK}, {&R13, hm, BLACK}};
-    drawRuns(c, tx, y + 53, r, 3);
+    drawRuns(c, tx, y + b0 + p, r, 3);
   }
   if (v.hasNext || v.nightEnabled) {
-    clockIcon(c, ix, y + 76, BLACK);
+    clockIcon(c, ix, y + b0 + 2 * p - 5, BLACK);
     char nx[16] = "", np[40] = "", f[8], t[8];
     if (v.hasNext) snprintf(nx, sizeof nx, "~%02d:%02d", v.nextH, v.nextM);
     if (v.nightEnabled) {
@@ -1260,7 +1305,7 @@ static void infoTile(Canvas &c, const MainView &v) {
     Run r[] = {{&R13, v.hasNext ? "Nächstes " : "", BLACK}, {&B13, nx, BLACK}, {&R13, np, BLACK}};
     if (runsWidth(r, 3) > WR - 8 - tx && v.nightEnabled)  // zu breit: "Nacht" statt "Nachtpause"
       snprintf(np, sizeof np, "%sNacht %s–%s", v.hasNext ? " · " : "", f, t);
-    drawRuns(c, tx, y + 81, r, 3);
+    drawRuns(c, tx, y + b0 + 2 * p, r, 3);
   }
 }
 
@@ -1288,8 +1333,16 @@ void renderMainModern(Canvas &c, const MainView &v) {
   modern::header(c, v);
   modern::leftColumn(c, v);
   modern::weatherCard(c, v);
-  modern::forecast(c, v);
-  modern::infoTile(c, v);
+  if (v.nTrips) {
+    // mit Fahrtwetter: Vorschau flacher, darunter die Fahrtkachel, Infokachel kompakt
+    modern::forecast(c, v, 262, 64);
+    modern::tripTile(c, v, 332, v.nTrips == 2 ? 44 : 30);
+    int iy = v.nTrips == 2 ? 382 : 368;
+    modern::infoTile(c, v, iy, 452 - iy);
+  } else {
+    modern::forecast(c, v, 262, 90);
+    modern::infoTile(c, v, 358, 94);
+  }
   modern::footer(c, v);
 }
 

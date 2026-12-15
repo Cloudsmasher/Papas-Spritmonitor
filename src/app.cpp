@@ -41,9 +41,34 @@ static sched::Params schedParams() {
   return p;
 }
 
+// nächste Schicht laut Schichtplan (lokale Zeit in Minuten)
+static bool upcomingShift(time_t now, insights::Shift &s) {
+  if (!cfg.shifts.length()) return false;
+  static insights::ShiftPlan plan;
+  insights::parseShifts(cfg.shifts.c_str(), plan);
+  return insights::nextShift(plan, localEpoch(now) / 60, s);
+}
+
+bool preShiftWindow(time_t now) {
+  insights::Shift s;
+  if (!upcomingShift(now, s)) return false;
+  int64_t lnMin = localEpoch(now) / 60;
+  return s.start > lnMin && s.start - lnMin <= 3 * 60;
+}
+
 time_t computeNextWake(time_t now) {
   int64_t ln = localEpoch(now);
   int64_t lw = sched::nextWake(ln, schedParams(), rnd);
+  // Vor einer Schicht: zusätzliche Aktualisierung ca. 70–80 min vor Beginn (auch in der Nachtpause),
+  // damit Tank-Tipp und Wetter für den Hinweg frisch sind
+  insights::Shift s;
+  if (upcomingShift(now, s)) {
+    int64_t pre = s.start * 60 - 80 * 60 + (int64_t)(rnd() % 600) + (rnd() % 60);
+    int sec = (int)(((pre % 1800) + 1800) % 1800);  // nicht um :00 oder :30
+    if (sec <= 120) pre += 150 + rnd() % 60;
+    else if (sec >= 1800 - 120) pre += (1800 - sec) + 150 + rnd() % 60;
+    if (pre > ln + 5 * 60 && pre < lw) lw = pre;
+  }
   return (time_t)(now + (lw - ln));
 }
 
@@ -230,19 +255,35 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   // Ersparnis beim Volltanken an Platz 1 gegenüber dem Durchschnitt
   v.tankLiters = cfg.tankLiters;
   if (v.nStations > 0 && st.nOpen > 1) v.saveEur = (st.avg - v.st[0].price) * cfg.tankLiters;
+  insights::Shift shift;
+  bool hasShift = upcomingShift(now, shift);
+  int64_t nowMin = lnow / 60;
+  bool shiftSoon = hasShift && shift.start > nowMin && shift.start - nowMin <= 4 * 60;
+
   // Wochenvergleich und Tank-Tipp (nur mit aktuellen Daten, höchstens 2 h alt)
   if (v.hasData && st.nOpen > 0) {
     v.hasWeek = insights::weekTrend(store.learn, fu, today, st.avg, v.weekCt);
     if (now - store.fetched < 2 * 3600) {
       insights::TipParams tp{cfg.nightEnabled, cfg.nightFrom, cfg.nightTo};
-      v.tipKind = insights::tankTip(store.learn, fu, today, hourNow, st.minP, tp, v.tip, sizeof v.tip);
+      // vor einer Schicht zählt nur die Zeit bis Schichtbeginn
+      int deadline = shiftSoon && shift.start / 1440 == today ? (int)((shift.start % 1440) / 60) : 24;
+      v.tipKind = insights::tankTip(store.learn, fu, today, hourNow, st.minP, tp, v.tip, sizeof v.tip, deadline);
+      if (shiftSoon) {
+        if (v.tipKind == TIP_NOW) snprintf(v.tip, sizeof v.tip, "Vor der Schicht tanken: jetzt günstig");
+        else if (v.tipKind == TIP_WAIT && strncmp(v.tip, "Warten lohnt: ", 14) == 0) {
+          char rest[78];
+          snprintf(rest, sizeof rest, "%s", v.tip + 14);
+          snprintf(v.tip, sizeof v.tip, "Vor der Schicht: %s", rest);
+        } else if (v.tipKind == TIP_INFO)
+          snprintf(v.tip, sizeof v.tip, "Vor der Schicht am besten jetzt tanken – bis Schichtbeginn wird es kaum günstiger");
+      }
     }
   }
-  // Hinweis in der Kopfleiste: Ninos Geburtstag, eigene Termine, Feiertage
+  // Hinweis in der Kopfleiste: Ninos Geburtstag, Schicht, eigene Termine, Feiertage
   {
     static insights::Event ev[insights::MAX_EVENTS];
     int ne = insights::parseEvents(cfg.events.c_str(), ev, insights::MAX_EVENTS);
-    insights::fillBadge(v, ev, ne);
+    insights::fillBadge(v, ev, ne, hasShift ? &shift : nullptr, nowMin);
   }
 
   // Tschechien-Vergleich: nur gültige Werte jünger als 24 h
@@ -275,6 +316,31 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     for (int i = 0; i < 3; i++) v.fc[i] = {w.fcWday[i], w.fcCode[i], w.fcMin[i], w.fcMax[i]};
     insights::DayWeather td{w.codeToday, w.tmin, w.rainProb}, tm{w.fcCode[0], w.fcMin[0], w.fcRain[0]};
     v.ice = insights::iceWarning(td, tm, hourNow, v.iceText, sizeof v.iceText);
+    // Wetter für Hin- und Rückweg zur nächsten Schicht (innerhalb der nächsten 24 h)
+    if (hasShift && w.hN && shift.start - nowMin <= 24 * 60) {
+      struct Trip {
+        const char *what;
+        int64_t atMin;    // Zeitpunkt für das Wetter (Hinweg: 30 min vor Beginn)
+        int64_t showMin;  // angezeigte Uhrzeit
+      } trips[2] = {{"Hinweg", shift.start - 30, shift.start}, {"Heimweg", shift.end, shift.end}};
+      for (int i = 0; i < 2; i++) {
+        if (i == 0 && shift.start <= nowMin) continue;  // Schicht läuft schon: nur Heimweg
+        int idx = (int)((trips[i].atMin * 60 - w.hStart) / 3600);
+        if (idx < 0 || idx >= w.hN) continue;
+        insights::HourWx hw{w.hTemp[idx], w.hCode[idx], w.hProb[idx]};
+        int k = v.nTrips++;
+        int32_t d = (int32_t)(trips[i].showMin / 1440);
+        int mod = (int)(trips[i].showMin % 1440);
+        char t[8];
+        if (mod % 60) snprintf(t, sizeof t, "%d:%02d", mod / 60, mod % 60);
+        else snprintf(t, sizeof t, "%d", mod / 60);
+        snprintf(v.tripLabel[k], sizeof v.tripLabel[k], "%s %s %s Uhr", trips[i].what,
+                 cal::WEEKDAY_SHORT[((d + 3) % 7 + 7) % 7], t);
+        v.tripTemp[k] = hw.temp;
+        insights::tripCond(hw, v.tripCond[k], sizeof v.tripCond[k]);
+        v.tripLevel[k] = (uint8_t)insights::tripLevel(hw);
+      }
+    }
     v.hasSun = true;
     v.sunriseH = w.sunriseH;
     v.sunriseM = w.sunriseM;

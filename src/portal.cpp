@@ -16,6 +16,7 @@
 #include "portal_html.h"
 #include "services.h"
 #include "store.h"
+#include "ui/calendar.h"
 #include "ui/insights.h"
 #include "version.h"
 
@@ -272,6 +273,65 @@ static void handleEventsGet() {
   sendJson(d);
 }
 
+// Schichtplan: regelmäßige Schichten + einzelne Tage (Schicht oder frei)
+static void handleShiftsGet() {
+  touch();
+  JsonDocument d;
+  JsonArray r = d["rules"].to<JsonArray>();
+  JsonArray a = d["dates"].to<JsonArray>();
+  static insights::ShiftPlan plan;
+  insights::parseShifts(cfg.shifts.c_str(), plan);
+  for (int i = 0; i < plan.nRules; i++) {
+    JsonObject o = r.add<JsonObject>();
+    o["mask"] = plan.rules[i].mask;
+    o["start"] = plan.rules[i].start;
+    o["end"] = plan.rules[i].end;
+  }
+  for (int i = 0; i < plan.nDates; i++) {
+    JsonObject o = a.add<JsonObject>();
+    int y, m, dd;
+    cal::civilFromDays(plan.dates[i].day, y, m, dd);
+    char date[24];
+    snprintf(date, sizeof date, "%04d-%02d-%02d", y, m, dd);
+    o["date"] = date;
+    o["start"] = plan.dates[i].start;
+    o["end"] = plan.dates[i].end;
+    o["off"] = plan.dates[i].off;
+  }
+  sendJson(d);
+}
+
+static void handleShiftsSave() {
+  touch();
+  JsonDocument in;
+  if (deserializeJson(in, server.arg("shifts")) || !in.is<JsonObject>()) return sendErr("Ungültige Daten.");
+  JsonArrayConst rules = in["rules"], dates = in["dates"];
+  if (rules.size() > (size_t)insights::MAX_SHIFT_RULES)
+    return sendErr("Höchstens " + String(insights::MAX_SHIFT_RULES) + " regelmäßige Schichten.");
+  if (dates.size() > (size_t)insights::MAX_SHIFT_DATES)
+    return sendErr("Höchstens " + String(insights::MAX_SHIFT_DATES) + " einzelne Tage.");
+  String out;
+  for (JsonObjectConst o : rules) {
+    int mask = o["mask"] | 0, st = o["start"] | -1, en = o["end"] | -1;
+    if (mask < 1 || mask > 127) return sendErr("Bitte mindestens einen Tag wählen.");
+    if (st < 0 || st >= 1440 || en < 0 || en >= 1440 || st == en) return sendErr("Ungültige Uhrzeit.");
+    out += "W|" + String(mask) + "|" + String(st) + "|" + String(en) + "\n";
+  }
+  for (JsonObjectConst o : dates) {
+    String date = o["date"] | "";
+    bool off = o["off"] | false;
+    int st = o["start"] | 0, en = o["end"] | 0;
+    if (date.length() != 10 || date[4] != '-' || date[7] != '-') return sendErr("Ungültiges Datum.");
+    int m = date.substring(5, 7).toInt(), dd = date.substring(8, 10).toInt();
+    if (m < 1 || m > 12 || dd < 1 || dd > 31) return sendErr("Ungültiges Datum.");
+    if (!off && (st < 0 || st >= 1440 || en < 0 || en >= 1440 || st == en)) return sendErr("Ungültige Uhrzeit.");
+    out += "D|" + date + "|" + String(off ? 0 : st) + "|" + String(off ? 0 : en) + "|" + (off ? "1" : "0") + "\n";
+  }
+  cfg.shifts = out;
+  configSave();
+  sendOk();
+}
+
 static void handleEventsSave() {
   touch();
   JsonDocument in;
@@ -503,6 +563,8 @@ static void startServer() {
   server.on("/api/stations", HTTP_GET, handleStations);
   server.on("/api/events", HTTP_GET, handleEventsGet);
   server.on("/api/events", HTTP_POST, handleEventsSave);
+  server.on("/api/shifts", HTTP_GET, handleShiftsGet);
+  server.on("/api/shifts", HTTP_POST, handleShiftsSave);
   server.on("/api/finish", HTTP_POST, handleFinish);
   server.on("/api/ota/check", HTTP_POST, handleOtaCheck);
   server.on("/api/ota/install", HTTP_POST, handleOtaInstall);

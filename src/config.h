@@ -28,6 +28,7 @@ struct Settings {
   uint8_t tankLiters = 50;  // für die Ersparnis-Anzeige, 0 = aus
   String favId, favName;    // Lieblingstankstelle (Tankerkönig-ID), leer = keine
   String events;            // eigene Termine, Format siehe insights::parseEvents
+  String shifts;            // Schichtplan, Format siehe insights::parseShifts
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"

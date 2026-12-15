@@ -218,6 +218,7 @@ bool fetchWeather(float lat, float lon, WeatherCache &w) {
            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
            "&current=temperature_2m,weather_code,is_day"
            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset"
+           "&hourly=temperature_2m,precipitation_probability,weather_code&forecast_hours=48"
            "&timezone=Europe%%2FBerlin&forecast_days=4",
            lat, lon);
   String body;
@@ -246,6 +247,21 @@ bool fetchWeather(float lat, float lon, WeatherCache &w) {
     w.fcMin[i] = d["temperature_2m_min"][i + 1] | 0.0f;
     w.fcMax[i] = d["temperature_2m_max"][i + 1] | 0.0f;
     w.fcRain[i] = d["precipitation_probability_max"][i + 1] | 0;
+  }
+  // Stundenwerte (ab der aktuellen Stunde)
+  JsonObjectConst hr = doc["hourly"];
+  w.hN = 0;
+  const char *t0 = hr["time"][0] | "";
+  if (strlen(t0) >= 13) {
+    w.hStart = (int64_t)cal::daysFromCivil(atoi(t0), atoi(t0 + 5), atoi(t0 + 8)) * 86400 + atoi(t0 + 11) * 3600;
+    JsonArrayConst ta = hr["temperature_2m"], pa = hr["precipitation_probability"], ca = hr["weather_code"];
+    int n = ta.size() < 48 ? (int)ta.size() : 48;
+    for (int i = 0; i < n; i++) {
+      w.hTemp[i] = (int8_t)lroundf(ta[i] | 0.0f);
+      w.hProb[i] = (uint8_t)(pa[i] | 0);
+      w.hCode[i] = (uint8_t)(ca[i] | 0);
+    }
+    w.hN = n;
   }
   w.fetched = time(nullptr);
   return true;

@@ -15,6 +15,8 @@ main{max-width:560px;margin:0 auto;padding:14px}
 .ev{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #ddd}.ev:last-child{border-bottom:0}
 .ev .i{font-size:22px;width:30px;text-align:center}.ev .t{flex:1}.ev .t small{color:#555;display:block}
 .ev button{width:auto;margin:0;padding:6px 12px;font-size:15px;background:#fff;color:var(--r);border:2px solid var(--r)}
+.wd{display:flex;gap:5px;flex-wrap:wrap}.wd label{flex:1 0 40px;margin:0;text-align:center;border:2px solid #141414;border-radius:8px;padding:8px 0;font-weight:600;cursor:pointer;user-select:none}
+.wd input{display:none}.wd label.on{background:#141414;color:#fff}
 .fixed{background:#fbe6e6;border-radius:10px;padding:8px 10px;margin-bottom:6px}
 .tabs button.on{background:#141414;color:#fff}
 .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px #0002}
@@ -54,7 +56,7 @@ footer b{color:#1e8c3c}
 
 <div id="full">
  <div class="tabs"><button id="t_set" class="on" onclick="tab('set')">Einstellungen</button>
- <button id="t_ev" onclick="tab('ev')">Termine</button><button id="t_upd" onclick="tab('upd')">Update</button><button id="t_gift" onclick="tab('gift')">Geschenkmodus</button></div>
+ <button id="t_ev" onclick="tab('ev')">Termine</button><button id="t_sh" onclick="tab('sh')">Schichten</button><button id="t_upd" onclick="tab('upd')">Update</button><button id="t_gift" onclick="tab('gift')">Geschenkmodus</button></div>
 
  <div id="p_set"><div class="card"><h2>Einstellungen</h2>
   <label for="ssid">WLAN</label><select id="ssid"></select>
@@ -104,6 +106,27 @@ footer b{color:#1e8c3c}
   <div id="ev_msg" class="msg"></div>
  </div></div>
 
+ <div id="p_sh" class="hide"><div class="card"><h2>Schichtplan</h2>
+  <p class="hint" style="margin-top:0">Vor einer Schicht zeigt das Display, ob sich Tanken jetzt lohnt, und das Wetter für Hin- und Heimweg. Es wacht dafür etwa 1&nbsp;Stunde vor Schichtbeginn extra auf, auch in der Nachtpause.</p>
+  <div id="sh_rules"></div><div id="sh_dates"></div>
+  <p id="sh_empty" class="hint">Noch keine Schichten eingetragen.</p>
+ </div>
+ <div class="card"><h2>Regelmäßige Schicht</h2>
+  <label>An welchen Tagen beginnt die Schicht?</label>
+  <div class="wd" id="sh_wd"></div>
+  <div class="row"><div><label for="sh_s">Beginn</label><input id="sh_s" type="time" value="22:00"></div><div><label for="sh_e">Ende</label><input id="sh_e" type="time" value="06:00"></div></div>
+  <p class="hint">Schichten über Mitternacht (z.&nbsp;B. 22:00 bis 06:00) einfach so eintragen.</p>
+  <button onclick="shAddRule()">Regelmäßige Schicht hinzufügen</button>
+ </div>
+ <div class="card"><h2>Schicht geändert?</h2>
+  <p class="hint" style="margin-top:0">Für einzelne Tage: frei statt Schicht, eine andere Uhrzeit oder eine zusätzliche Schicht. Vergangene Tage werden automatisch entfernt.</p>
+  <label for="sh_d">An welchem Tag?</label><input id="sh_d" type="date">
+  <label for="sh_k">Was ist an dem Tag?</label><select id="sh_k" onchange="shKind()"><option value="0">Schicht (andere Uhrzeit oder zusätzlich)</option><option value="1">Frei – keine Schicht</option></select>
+  <div id="sh_t" class="row"><div><label for="sh_ds">Beginn</label><input id="sh_ds" type="time" value="22:00"></div><div><label for="sh_de">Ende</label><input id="sh_de" type="time" value="06:00"></div></div>
+  <button onclick="shAddDate()">Eintragen</button>
+  <div id="sh_msg" class="msg"></div>
+ </div></div>
+
  <div id="p_upd" class="hide"><div class="card"><h2>Firmware-Update</h2>
   <p>Installiert: <b id="u_cur"></b></p>
   <button onclick="otaCheck()">Nach Updates suchen</button>
@@ -145,7 +168,7 @@ const $=id=>document.getElementById(id);
 async function J(u,o){const r=await fetch(u,o);return r.json()}
 function P(u,d){return J(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(d)})}
 function msg(id,t,k){const e=$(id);e.className='msg '+(k||'info');e.style.display=t?'block':'none';e.innerHTML=t}
-function tab(t){for(const x of['set','ev','upd','gift']){$('p_'+x).classList.toggle('hide',x!=t);$('t_'+x).classList.toggle('on',x==t)}}
+function tab(t){for(const x of['set','ev','sh','upd','gift']){$('p_'+x).classList.toggle('hide',x!=t);$('t_'+x).classList.toggle('on',x==t)}}
 function hm(m){return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0')}
 function mh(s){const p=s.split(':');return +p[0]*60+ +p[1]}
 function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
@@ -160,7 +183,7 @@ async function load(){
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
  if(C.mode=='gift'){$('simple').classList.remove('hide');$('advbox').appendChild($('full'));}
- scan(0);stations();evLoad();
+ scan(0);stations();evLoad();shWd();shLoad();
 }
 async function stations(){
  let l=[];try{l=await J('/api/stations')}catch(e){}
@@ -196,6 +219,53 @@ async function evAdd(){
 async function evDel(i){
  if(!confirm('„'+EV[i].name+'“ löschen?'))return;
  const n=EV[i].name;EV.splice(i,1);await evSave('„'+esc(n)+'“ gelöscht.');
+}
+const WD=['Mo','Di','Mi','Do','Fr','Sa','So'],WDL=['Sonntag','Montag','Dienstag','Mittwoch','Donnerstag','Freitag','Samstag'];
+let SH={rules:[],dates:[]};
+function shToday(){const d=new Date(Date.now()-864e5);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function shTime(r){return hm(r.start)+' – '+hm(r.end)+' Uhr'}
+function shDays(m){const t=[];for(let i=0;i<7;i++)if(m>>i&1)t.push(WD[i]);return t.join(', ')}
+function shDateTxt(d){const p=d.date.split('-');const x=new Date(+p[0],+p[1]-1,+p[2]);return WDL[x.getDay()]+', '+(+p[2])+'. '+MON[+p[1]-1]}
+function shDraw(){
+ const a=$('sh_rules'),b=$('sh_dates');a.innerHTML='';b.innerHTML='';
+ SH.rules.forEach((r,i)=>{const d=document.createElement('div');d.className='ev';
+  d.innerHTML='<span class="i">🔁</span><span class="t"><b>'+shDays(r.mask)+'</b><small>'+shTime(r)+' · jede Woche</small></span><button onclick="shDel(0,'+i+')">Löschen</button>';a.appendChild(d)});
+ SH.dates.forEach((e,i)=>{const d=document.createElement('div');d.className='ev';
+  d.innerHTML='<span class="i">'+(e.off?'🏖️':'📅')+'</span><span class="t"><b>'+shDateTxt(e)+'</b><small>'+(e.off?'frei – keine Schicht':'Schicht '+shTime(e))+'</small></span><button onclick="shDel(1,'+i+')">Löschen</button>';b.appendChild(d)});
+ $('sh_empty').style.display=SH.rules.length||SH.dates.length?'none':'block';
+}
+function shWd(){const w=$('sh_wd');w.innerHTML='';WD.forEach((n,i)=>{const l=document.createElement('label');l.innerHTML='<input type="checkbox" value="'+i+'">'+n;
+ l.firstChild.onchange=e=>l.classList.toggle('on',e.target.checked);w.appendChild(l)})}
+function shKind(){$('sh_t').style.display=$('sh_k').value=='1'?'none':'flex'}
+async function shLoad(){try{const r=await J('/api/shifts');SH={rules:r.rules||[],dates:r.dates||[]}}catch(e){}shDraw()}
+async function shSave(ok){
+ const t=shToday();SH.dates=SH.dates.filter(d=>d.date>=t).sort((a,b)=>a.date.localeCompare(b.date));
+ const r=await P('/api/shifts',{shifts:JSON.stringify(SH)});
+ if(!r.ok){msg('sh_msg',esc(r.error),'err');await shLoad();return false}
+ shDraw();msg('sh_msg',ok+' Das Display berücksichtigt es beim nächsten Aktualisieren.','ok');return true;
+}
+async function shAddRule(){
+ let m=0;$('sh_wd').querySelectorAll('input').forEach(c=>{if(c.checked)m|=1<<+c.value});
+ if(!m){msg('sh_msg','Bitte mindestens einen Tag antippen.','err');return}
+ if(!$('sh_s').value||!$('sh_e').value){msg('sh_msg','Bitte Beginn und Ende eintragen.','err');return}
+ if($('sh_s').value==$('sh_e').value){msg('sh_msg','Beginn und Ende sind gleich.','err');return}
+ if(SH.rules.length>=4){msg('sh_msg','Es passen höchstens 4 regelmäßige Schichten hinein.','err');return}
+ SH.rules.push({mask:m,start:mh($('sh_s').value),end:mh($('sh_e').value)});
+ if(await shSave('Regelmäßige Schicht gespeichert.'))shWd();
+}
+async function shAddDate(){
+ const date=$('sh_d').value,off=$('sh_k').value=='1';
+ if(!date){msg('sh_msg','Bitte einen Tag wählen.','err');return}
+ if(!off&&(!$('sh_ds').value||!$('sh_de').value)){msg('sh_msg','Bitte Beginn und Ende eintragen.','err');return}
+ if(!off&&$('sh_ds').value==$('sh_de').value){msg('sh_msg','Beginn und Ende sind gleich.','err');return}
+ SH.dates=SH.dates.filter(d=>d.date!=date);
+ if(SH.dates.length>=16){msg('sh_msg','Es passen höchstens 16 einzelne Tage hinein. Bitte alte löschen.','err');return}
+ SH.dates.push({date,off,start:off?0:mh($('sh_ds').value),end:off?0:mh($('sh_de').value)});
+ if(await shSave(off?'Freier Tag gespeichert.':'Schicht gespeichert.'))$('sh_d').value='';
+}
+async function shDel(k,i){
+ if(!confirm('Diesen Eintrag löschen?'))return;
+ (k?SH.dates:SH.rules).splice(i,1);await shSave('Gelöscht.');
 }
 function fillSel(sel,man,list){
  const cur=C.ssid;sel.innerHTML='';

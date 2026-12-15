@@ -77,7 +77,7 @@ static bool inNight(int hour, const TipParams &p) {
 }
 
 TipKind tankTip(const PriceLearn &L, int f, int32_t day, int hour, float minNow, const TipParams &p, char *out,
-                int outSize) {
+                int outSize, int deadlineHour) {
   out[0] = 0;
   if (minNow <= 0) return TIP_NONE;
   int nRef;
@@ -117,7 +117,7 @@ TipKind tankTip(const PriceLearn &L, int f, int32_t day, int hour, float minNow,
     snprintf(out, outSize, "Jetzt tanken – günstiger wird es heute kaum");
     return TIP_NOW;
   }
-  for (int h = hour + 1; h < 24; h++) {
+  for (int h = hour + 1; h < 24 && h < deadlineHour; h++) {
     if (!valid[h] || L.hdev[f][h] > best + TOL) continue;
     int save = cur - L.hdev[f][h];
     if (save >= 15) {
@@ -172,6 +172,97 @@ int iceWarning(const DayWeather &today, const DayWeather &tomorrow, int hourNow,
   return lv;
 }
 
+// ---------------------------------------------------------------- Schichtplan
+
+void parseShifts(const char *text, ShiftPlan &plan) {
+  plan.nRules = plan.nDates = 0;
+  const char *p = text;
+  while (p && *p) {
+    const char *end = strchr(p, '\n');
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    char line[64];
+    if (len >= sizeof line) len = sizeof line - 1;
+    memcpy(line, p, len);
+    line[len] = 0;
+    p = end ? end + 1 : nullptr;
+    char *f[6];
+    int nf = 0;
+    for (char *q = line; nf < 6;) {
+      f[nf++] = q;
+      char *bar = strchr(q, '|');
+      if (!bar) break;
+      *bar = 0;
+      q = bar + 1;
+    }
+    if (line[0] == 'W' && nf >= 4 && plan.nRules < MAX_SHIFT_RULES) {
+      ShiftRule &r = plan.rules[plan.nRules];
+      r.mask = (uint8_t)(atoi(f[1]) & 0x7F);
+      r.start = (uint16_t)(atoi(f[2]) % 1440);
+      r.end = (uint16_t)(atoi(f[3]) % 1440);
+      if (r.mask) plan.nRules++;
+    } else if (line[0] == 'D' && nf >= 5 && plan.nDates < MAX_SHIFT_DATES && strlen(f[1]) == 10) {
+      ShiftDate &d = plan.dates[plan.nDates];
+      d.day = cal::daysFromCivil(atoi(f[1]), atoi(f[1] + 5), atoi(f[1] + 8));
+      d.start = (uint16_t)(atoi(f[2]) % 1440);
+      d.end = (uint16_t)(atoi(f[3]) % 1440);
+      d.off = f[4][0] == '1';
+      plan.nDates++;
+    }
+  }
+}
+
+static Shift makeShift(int32_t day, int start, int end) {
+  Shift s;
+  s.start = (int64_t)day * 1440 + start;
+  s.end = (int64_t)day * 1440 + end + (end <= start ? 1440 : 0);
+  return s;
+}
+
+bool shiftOnDay(const ShiftPlan &plan, int32_t day, Shift &out) {
+  for (int i = 0; i < plan.nDates; i++) {
+    const ShiftDate &d = plan.dates[i];
+    if (d.day != day) continue;
+    if (d.off) return false;  // frei: die regelmäßige Schicht fällt aus
+    out = makeShift(day, d.start, d.end);
+    return true;
+  }
+  int wd = (int)(((day + 3) % 7 + 7) % 7);  // 1.1.1970 war ein Donnerstag; 0 = Montag
+  for (int i = 0; i < plan.nRules; i++)
+    if (plan.rules[i].mask & (1 << wd)) {
+      out = makeShift(day, plan.rules[i].start, plan.rules[i].end);
+      return true;
+    }
+  return false;
+}
+
+bool nextShift(const ShiftPlan &plan, int64_t nowMin, Shift &out) {
+  int32_t today = (int32_t)(nowMin / 1440);
+  for (int32_t d = today - 1; d <= today + 8; d++) {
+    Shift s;
+    if (shiftOnDay(plan, d, s) && s.end > nowMin) {
+      out = s;
+      return true;
+    }
+  }
+  return false;
+}
+
+int tripLevel(const HourWx &w) {
+  if (isFreezing(w.code)) return 2;
+  bool wet = isWet(w.code, w.prob >= 40 ? 50 : 0);
+  if (w.temp <= 1 && wet) return 2;
+  return wet ? 1 : 0;
+}
+
+void tripCond(const HourWx &w, char *out, int outSize) {
+  int lv = tripLevel(w);
+  bool snow = (w.code >= 71 && w.code <= 77) || w.code == 85 || w.code == 86;
+  if (lv == 2) snprintf(out, outSize, "Glätte!");
+  else if (snow) snprintf(out, outSize, "Schnee");
+  else if (lv == 1) snprintf(out, outSize, "Regen %d %%", w.prob);
+  else snprintf(out, outSize, "trocken");
+}
+
 // ---------------------------------------------------------------- Termine
 
 int parseEvents(const char *text, Event *out, int max) {
@@ -214,7 +305,13 @@ static int daysUntil(int y, int m, int d, const Event &e) {
   return (int)(t - today);
 }
 
-void fillBadge(MainView &v, const Event *ev, int nEv) {
+static void fmtClock(int minOfDay, char *out, int n) {
+  int h = minOfDay / 60, m = minOfDay % 60;
+  if (m) snprintf(out, n, "%d:%02d", h, m);
+  else snprintf(out, n, "%d", h);
+}
+
+void fillBadge(MainView &v, const Event *ev, int nEv, const Shift *shift, int64_t nowMin) {
   v.badgeKind = BADGE_NONE;
   v.badgeName[0] = v.badgeWhen[0] = 0;
   v.ninoToday = false;
@@ -226,8 +323,9 @@ void fillBadge(MainView &v, const Event *ev, int nEv) {
   } best = {BADGE_NONE, "", 999};
   // Rang: heute zuerst (Nino vor Terminen vor Feiertagen), dann Ninos Geburtstag, dann das Nächste
   auto score = [](const Cand &c) {
-    if (c.in == 0) return c.kind == BADGE_NINO ? 0 : (c.kind == BADGE_EVENT ? 1 : 2);
+    if (c.in == 0) return c.kind == BADGE_NINO ? 0 : (c.kind == BADGE_SHIFT ? 1 : (c.kind == BADGE_EVENT ? 2 : 3));
     if (c.kind == BADGE_NINO) return 10;
+    if (c.kind == BADGE_SHIFT) return 15;
     return 20 + c.in * 2 + (c.kind == BADGE_HOLIDAY ? 1 : 0);
   };
   auto consider = [&](const Cand &c) {
@@ -247,8 +345,30 @@ void fillBadge(MainView &v, const Event *ev, int nEv) {
   int hin;
   if (cal::nextHolidaySachsen(v.year, v.month, v.day, 7, hname, hin)) consider({BADGE_HOLIDAY, hname, hin});
 
+  // Schicht: läuft gerade, heute oder morgen
+  char shiftWhen[40] = "";
+  if (shift) {
+    int32_t today = cal::daysFromCivil(v.year, v.month, v.day);
+    int32_t sday = (int32_t)(shift->start / 1440);
+    char a[12], b[12];
+    fmtClock((int)(shift->start % 1440), a, sizeof a);
+    fmtClock((int)(shift->end % 1440), b, sizeof b);
+    if (shift->start <= nowMin) {
+      snprintf(shiftWhen, sizeof shiftWhen, "bis %s Uhr", b);
+      consider({BADGE_SHIFT, "Schicht läuft", 0});
+    } else if (sday - today <= 1) {
+      snprintf(shiftWhen, sizeof shiftWhen, "%s %s–%s Uhr", sday == today ? "heute" : "morgen", a, b);
+      consider({BADGE_SHIFT, "Schicht", (int)(sday - today)});
+    }
+  }
+
   if (best.kind == BADGE_NONE) return;
   v.badgeKind = best.kind;
+  if (best.kind == BADGE_SHIFT) {
+    snprintf(v.badgeName, sizeof v.badgeName, "%s", best.name);
+    snprintf(v.badgeWhen, sizeof v.badgeWhen, "%s", shiftWhen);
+    return;
+  }
   snprintf(v.badgeName, sizeof v.badgeName, "%s", best.name);
   if (best.in == 0) snprintf(v.badgeWhen, sizeof v.badgeWhen, "heute");
   else if (best.in == 1) snprintf(v.badgeWhen, sizeof v.badgeWhen, "morgen");

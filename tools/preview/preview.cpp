@@ -102,6 +102,8 @@ static void testInsights() {
   k = tankTip(L, 0, today, 21, 1.700f, tp, t, sizeof t);
   printf("       21 Uhr, 1,700: %s\n", t);
   check(k == TIP_INFO && strstr(t, "18–22 Uhr"), "Tipp: günstige Zeit vorbei -> Hinweis 18–22 Uhr");
+  k = tankTip(L, 0, today, 10, 1.730f, tp, t, sizeof t, 17);
+  check(k == TIP_INFO, "Tipp: Schicht um 17 Uhr -> kein Warten bis 18 Uhr");
   float wk = 0;
   check(weekTrend(L, 0, today - 1, 1.70f, wk) && fabsf(wk) < 0.5f, "Wochenvergleich: gleiches Niveau = 0 ct");
 
@@ -134,6 +136,38 @@ static void testInsights() {
   v.day = 4;
   fillBadge(v, ev, n);
   check(v.badgeKind == BADGE_NONE || v.badgeKind == BADGE_HOLIDAY, "Badge: einmaliger Termin danach vorbei");
+}
+
+static void testShifts() {
+  using namespace insights;
+  // Fr+Sa 22–6 Uhr regelmäßig; Sa 19.12. frei; Extra-Schicht Di 22.12. 20–4 Uhr
+  ShiftPlan plan;
+  parseShifts("W|48|1320|360\nD|2026-12-19|0|0|1\nD|2026-12-22|1200|240|0\n", plan);
+  check(plan.nRules == 1 && plan.nDates == 2, "Schichtplan einlesen");
+  int64_t fr = (int64_t)cal::daysFromCivil(2026, 12, 18) * 1440;
+  Shift sh;
+  check(nextShift(plan, fr + 14 * 60 + 37, sh) && sh.start == fr + 22 * 60 && sh.end == fr + 1440 + 6 * 60,
+        "Schicht: Fr 22 Uhr bis Sa 6 Uhr");
+  check(nextShift(plan, fr + 23 * 60, sh) && sh.start == fr + 22 * 60, "Schicht: läuft um 23 Uhr");
+  check(nextShift(plan, fr + 1440 + 10 * 60, sh) && sh.start == fr + 4 * 1440 + 20 * 60,
+        "Schicht: Sa frei, nächste ist die Extra-Schicht Di 20 Uhr");
+  MainView v;
+  memset(&v, 0, sizeof v);
+  v.year = 2026; v.month = 12; v.day = 18;
+  nextShift(plan, fr + 14 * 60, sh);
+  fillBadge(v, nullptr, 0, &sh, fr + 14 * 60);
+  check(v.badgeKind == BADGE_SHIFT && !strcmp(v.badgeWhen, "heute 22–6 Uhr"), "Badge: Schicht heute vor Feiertag");
+  fillBadge(v, nullptr, 0, &sh, fr + 23 * 60);
+  check(v.badgeKind == BADGE_SHIFT && !strcmp(v.badgeName, "Schicht läuft") && !strcmp(v.badgeWhen, "bis 6 Uhr"),
+        "Badge: Schicht läuft bis 6 Uhr");
+  char t[24];
+  HourWx a{-3, 3, 10}, b{-1, 71, 80}, c{4, 63, 70};
+  tripCond(a, t, sizeof t);
+  check(tripLevel(a) == 0 && !strcmp(t, "trocken"), "Fahrt: −3 ° trocken");
+  tripCond(b, t, sizeof t);
+  check(tripLevel(b) == 2 && !strcmp(t, "Glätte!"), "Fahrt: Schnee bei −1 ° = Glätte");
+  tripCond(c, t, sizeof t);
+  check(tripLevel(c) == 1 && !strcmp(t, "Regen 70 %"), "Fahrt: Regen bei +4 °");
 }
 
 static void testOno(const char *path) {
@@ -174,6 +208,7 @@ int main(int argc, char **argv) {
   testSchedule();
   testOno(getenv("ONO_HTML"));
   testInsights();
+  testShifts();
   static PpmCanvas c;
   char path[512];
 
@@ -269,7 +304,7 @@ int main(int argc, char **argv) {
 
   // Neue Funktionen: Glätte, Lieblingstankstelle, Termine, Ninos Geburtstag, Lernphase
   struct Shot { const char *name; MainView v; };
-  static Shot shots[6];
+  static Shot shots[8];
   int ns = 0;
   {
     MainView g = v;  // Glättewarnung, Schnee morgen, dazu "Jetzt tanken"
@@ -306,6 +341,21 @@ int main(int argc, char **argv) {
     b.day = 25; b.wday = 6;
     insights::fillBadge(b, nullptr, 0);
     shots[ns++] = {"nino_heute", b};
+  }
+  {
+    MainView w = v;  // Schicht heute 22–6 Uhr, Heimweg glatt, Tipp vor der Schicht
+    w.dataHour = 20; w.dataMin = 43;
+    w.badgeKind = BADGE_SHIFT; strcpy(w.badgeName, "Schicht"); strcpy(w.badgeWhen, "heute 22–6 Uhr");
+    w.tipKind = TIP_WAIT; strcpy(w.tip, "Vor der Schicht: ab ca. 21 Uhr meist 3 ct günstiger");
+    w.nTrips = 2;
+    strcpy(w.tripLabel[0], "Hinweg Fr 22 Uhr"); w.tripTemp[0] = 1; strcpy(w.tripCond[0], "trocken"); w.tripLevel[0] = 0;
+    strcpy(w.tripLabel[1], "Heimweg Sa 6 Uhr"); w.tripTemp[1] = -3; strcpy(w.tripCond[1], "Glätte!"); w.tripLevel[1] = 2;
+    shots[ns++] = {"schicht", w};
+    MainView g = w;  // dazu Glättewarnung für morgen
+    insights::DayWeather td{3, -3, 20}, tm{73, -4, 80};
+    g.ice = insights::iceWarning(td, tm, 14, g.iceText, sizeof g.iceText);
+    g.tipKind = TIP_NOW; strcpy(g.tip, "Vor der Schicht tanken: jetzt günstig");
+    shots[ns++] = {"schicht_glaette", g};
   }
   for (int i = 0; i < ns; i++) {
     ui::renderMain(c, shots[i].v);

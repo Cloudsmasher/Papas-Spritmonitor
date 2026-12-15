@@ -45,6 +45,11 @@ struct WeatherCache {
   int16_t rainProb;
   int16_t codeToday;  // Tages-Wettercode (für die Glättewarnung)
   int16_t fcRain[3];  // Regenwahrscheinlichkeit der nächsten Tage
+  // Stundenwerte der nächsten 48 h (für Hin- und Rückweg zur Schicht)
+  int64_t hStart;     // lokale Zeit der ersten Stunde, Sekunden seit 1970
+  uint8_t hN;
+  int8_t hTemp[48];
+  uint8_t hProb[48], hCode[48];
   int16_t fcCode[3];
   int8_t fcWday[3];
   float fcMin[3], fcMax[3];

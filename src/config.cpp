@@ -42,6 +42,7 @@ void configLoad() {
   cfg.favId = prefs.getString("fav", "");
   cfg.favName = prefs.getString("favn", "");
   cfg.events = prefs.getString("ev", "");
+  cfg.shifts = prefs.getString("sh", "");
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
   prefs.end();
@@ -84,6 +85,7 @@ void configSave() {
   prefs.putString("fav", cfg.favId);
   prefs.putString("favn", cfg.favName);
   prefs.putString("ev", cfg.events);
+  prefs.putString("sh", cfg.shifts);
   prefs.putShort("doff", cfg.deviceOffset);
   prefs.putString("lastver", cfg.lastVersion);
   prefs.end();

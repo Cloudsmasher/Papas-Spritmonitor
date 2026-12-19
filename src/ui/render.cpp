@@ -880,10 +880,98 @@ static void rightColumn(Canvas &c, const MainView &v) {
   }
 }
 
+// ---------------------------------------------------------------- Seite „Jetzt im TV“
+// Gleiche Kopfleiste wie die Spritseite, darunter je Sender: läuft gerade / danach
+
+static void tvIcon(Canvas &c, int x, int y, Color col) {
+  // kleiner Fernseher: Rahmen, Bildschirm, Antennen
+  c.fillRoundRect(x, y + 6, 26, 18, 3, col);
+  c.fillRect(x + 3, y + 9, 20, 12, WHITE);
+  c.line(x + 13, y + 6, x + 7, y, 2, col);
+  c.line(x + 13, y + 6, x + 19, y, 2, col);
+  c.fillRect(x + 8, y + 24, 10, 2, col);
+}
+
+static void tvBody(Canvas &c, const MainView &v, int top, int bottom) {
+  const TvView &t = v.tv;
+  const int X0 = 12, X1 = 788;
+  const int NOWX = 150, NEXTX = 548, SPLIT = 538;
+  // Titelzeile
+  tvIcon(c, X0 + 2, top + 6, BLACK);
+  int x = drawText(c, B20, X0 + 36, top + 27, "Jetzt im TV", BLACK);
+  if (t.nPages > 1) {
+    char pg[24];
+    snprintf(pg, sizeof pg, "Seite %d/%d", t.page, t.nPages);
+    drawText(c, R14, x + 12, top + 27, pg, BLACK);
+  }
+  if (!t.error && t.nRows) drawText(c, B14, NEXTX, top + 27, "Danach", BLUE);
+  int y = top + 36;
+  c.fillRect(X0, y - 2, X1 - X0, 2, BLACK);
+  if (t.error || t.nRows == 0) {
+    int cy = (y + bottom) / 2;
+    drawText(c, B20, Canvas::W / 2, cy - 6, t.error ? "Das Fernsehprogramm ist gerade nicht abrufbar" : "Keine Sender ausgewählt",
+             BLACK, CENTER);
+    drawText(c, R15, Canvas::W / 2, cy + 22,
+             t.error ? "Neuer Versuch beim nächsten Update oder mit der grünen Taste"
+                     : "Sender lassen sich auf der Webseite des Displays auswählen",
+             BLACK, CENTER);
+    return;
+  }
+  int rowH = (bottom - y) / (t.nRows > 0 ? (t.nRows < 10 ? 10 : t.nRows) : 10);
+  if (rowH > 40) rowH = 40;
+  c.vline(SPLIT, y, rowH * t.nRows, BLACK);
+  for (int i = 0; i < t.nRows; i++) {
+    const TvRow &r = t.row[i];
+    int ry = y + i * rowH;
+    int mid = ry + rowH / 2;
+    // Sender als schwarze Pille
+    c.fillRoundRect(X0, mid - 12, 128, 24, 7, BLACK);
+    char fit[96];
+    fitText(B14, r.channel, 118, fit, sizeof fit);
+    drawText(c, B14, X0 + 64, mid + 5, fit, WHITE, CENTER);
+    int l1 = ry + rowH / 2 - 2, l2 = ry + rowH - 5;
+    char tm[16];
+    if (r.hasNow) {
+      const TvShow &s = r.now;
+      fmtHM(s.sh, s.sm, tm, sizeof tm);
+      int tx = drawText(c, B13, NOWX, l1, tm, BLACK) + 8;
+      fitText(B15, s.title, SPLIT - 10 - tx, fit, sizeof fit);
+      drawText(c, B15, tx, l1, fit, BLACK);
+      // Fortschritt und Restzeit
+      int bw = 60;
+      c.rect(NOWX, l2 - 7, bw, 7, BLACK);
+      int fw = (bw - 2) * (s.pct > 100 ? 100 : s.pct) / 100;
+      if (fw > 0) c.fillRect(NOWX + 1, l2 - 6, fw, 5, GREEN);
+      char rest[64];
+      char left[24];
+      if (s.leftMin <= 60) snprintf(left, sizeof left, "noch %d min", s.leftMin);
+      else snprintf(left, sizeof left, "bis %02d:%02d", s.eh, s.em);
+      if (s.genre[0]) snprintf(rest, sizeof rest, "%s · %s", left, s.genre);
+      else snprintf(rest, sizeof rest, "%s", left);
+      fitText(R12, rest, SPLIT - 10 - (NOWX + bw + 8), fit, sizeof fit);
+      drawText(c, R12, NOWX + bw + 8, l2, fit, BLACK);
+    } else {
+      drawText(c, R13, NOWX, l1, "keine Angaben", BLACK);
+    }
+    if (r.hasNext) {
+      const TvShow &s = r.next;
+      fmtHM(s.sh, s.sm, tm, sizeof tm);
+      int tx = drawText(c, B13, NEXTX, l1, tm, BLUE) + 8;
+      fitText(R15, s.title, X1 - tx, fit, sizeof fit);
+      drawText(c, R15, tx, l1, fit, BLACK);
+      if (s.genre[0]) {
+        fitText(R12, s.genre, X1 - NEXTX, fit, sizeof fit);
+        drawText(c, R12, NEXTX, l2, fit, BLUE);
+      }
+    }
+    if (i < t.nRows - 1) c.hline(X0, ry + rowH, X1 - X0, BLACK);
+  }
+}
+
 static void footer(Canvas &c, const MainView &v) {
   c.hline(0, 461, Canvas::W, BLACK);
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
-  const char *src = v.nTransit ? (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com · Fahrplan: VVO"
+  const char *src = v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com · Fahrplan: VVO"
                                            : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com · Fahrplan: VVO")
                                : (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com"
                                           : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com");
@@ -901,6 +989,11 @@ static void footer(Canvas &c, const MainView &v) {
 void renderMain(Canvas &c, const MainView &v) {
   c.clear(WHITE);
   header(c, v);
+  if (v.tvPage) {
+    tvBody(c, v, 58, 458);
+    footer(c, v);
+    return;
+  }
   leftColumn(c, v);
   rightColumn(c, v);
   footer(c, v);
@@ -1409,7 +1502,7 @@ static void infoTile(Canvas &c, const MainView &v, int y, int h) {
 static void footer(Canvas &c, const MainView &v) {
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
   const int base = 472;
-  const char *src = v.nTransit ? (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com · VVO"
+  const char *src = v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com · VVO"
                                            : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com · VVO")
                                : (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com"
                                           : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com");
@@ -1429,6 +1522,11 @@ static void footer(Canvas &c, const MainView &v) {
 void renderMainModern(Canvas &c, const MainView &v) {
   c.clear(WHITE);
   modern::header(c, v);
+  if (v.tvPage) {
+    tvBody(c, v, 52, 458);
+    modern::footer(c, v);
+    return;
+  }
   modern::leftColumn(c, v);
   modern::weatherCard(c, v);
   if (v.nTrips) {

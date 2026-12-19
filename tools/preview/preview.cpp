@@ -10,6 +10,7 @@
 #include "../../src/ui/ono.h"
 #include "../../src/ui/insights.h"
 #include "../../src/ui/transit.h"
+#include "../../src/ui/tv.h"
 #include "../../src/version.h"
 #include <stdlib.h>
 
@@ -172,6 +173,39 @@ static void testShifts() {
   check(tripLevel(c) == 1 && !strcmp(t, "Regen 70 %"), "Fahrt: Regen bei +4 °");
 }
 
+static void testTv() {
+  using namespace tv;
+  Channel ch[MAX_CHANNELS];
+  int n = parseChannels(DEFAULT_CHANNELS, ch, MAX_CHANNELS);
+  check(n == 10 && !strcmp(ch[0].id, "373") && !strcmp(ch[0].name, "Das Erste") && !strcmp(ch[9].name, "3sat"),
+        "TV: Voreinstellung 10 Sender");
+  check(pages(10) == 1 && pages(11) == 2 && pages(20) == 2 && pages(0) == 0, "TV: Seitenzahl");
+  int64_t e;
+  check(parseTime("2026-12-19 19:15:00 UTC+00:00", e) && e == (int64_t)cal::daysFromCivil(2026, 12, 19) * 86400 + 19 * 3600 + 15 * 60,
+        "TV: Zeit lesen (UTC)");
+  check(parseTime("2026-12-19 20:15:00 UTC+01:00", e) && e == (int64_t)cal::daysFromCivil(2026, 12, 19) * 86400 + 19 * 3600 + 15 * 60,
+        "TV: Zeit mit Zeitzone");
+  char rq[16];
+  fmtRequestTime((int64_t)cal::daysFromCivil(2026, 12, 19) * 86400 + 18 * 3600 + 5 * 60, rq, sizeof rq);
+  check(!strcmp(rq, "20261219180500"), "TV: Anfragezeit");
+  int64_t d0 = (int64_t)cal::daysFromCivil(2026, 12, 19) * 86400;
+  Item it[3] = {{d0 + 19 * 3600, d0 + 19 * 3600 + 900, "Tagesschau", ""},
+                {d0 + 20 * 3600 + 900, d0 + 21 * 3600 + 2700, "Film", ""},
+                {d0 + 19 * 3600 + 900, d0 + 20 * 3600 + 900, "Quiz", ""}};
+  int a, b;
+  nowNext(it, 3, d0 + 19 * 3600 + 1800, a, b);
+  check(a == 2 && b == 1, "TV: jetzt und danach (ungeordnet)");
+  nowNext(it, 3, d0 + 23 * 3600, a, b);
+  check(a == -1 && b == -1, "TV: nach Sendeschluss nichts");
+  char g[24];
+  firstGenre("Krimi,Thriller", g, sizeof g);
+  bool g1 = !strcmp(g, "Krimi");
+  firstGenre("", g, sizeof g);
+  check(g1 && g[0] == 0, "TV: erstes Genre");
+  Channel one[2];
+  check(parseChannels("392|3sat\r\nkaputt\n|leer\n", one, 2) == 1 && !strcmp(one[0].name, "3sat"), "TV: fehlerhafte Zeilen ignoriert");
+}
+
 static void testTransit() {
   using namespace transit;
   const char *cfgText =
@@ -256,6 +290,7 @@ int main(int argc, char **argv) {
   testInsights();
   testShifts();
   testTransit();
+  testTv();
   static PpmCanvas c;
   char path[512];
 
@@ -351,7 +386,7 @@ int main(int argc, char **argv) {
 
   // Neue Funktionen: Glätte, Lieblingstankstelle, Termine, Ninos Geburtstag, Lernphase
   struct Shot { const char *name; MainView v; };
-  static Shot shots[16];
+  static Shot shots[24];
   int ns = 0;
   {
     MainView g = v;  // Glättewarnung, Schnee morgen, dazu "Jetzt tanken"
@@ -427,7 +462,43 @@ int main(int argc, char **argv) {
     x.tr[1].dep[1].delay = 12;
     strcpy(x.statusNote, "Bus/Bahn: keine aktuellen Abfahrten"); x.noteError = true;  // längste Fußzeile
     shots[ns++] = {"oepnv_ausfall", x};
+  }  {
+    MainView t = v;  // Seite „Jetzt im TV“ um 20:43
+    t.tvPage = true;
+    t.dataHour = 20; t.dataMin = 43;
+    t.tv.page = 1; t.tv.nPages = 1;
+    struct S { const char *ch; int sh, sm, eh, em; const char *ti, *ge; int nh, nm; const char *nt, *ng; } rows[] = {
+        {"Das Erste", 20, 15, 23, 25, "Die große Maus-Show", "Show", 23, 25, "Tagesthemen", "Nachrichten"},
+        {"ZDF", 20, 15, 21, 45, "München Mord – Das Recht auf Glück", "Krimi", 21, 45, "heute journal", "Nachrichten"},
+        {"RTL", 20, 15, 23, 15, "Wer weiß wie wann was war? – Die Show der Generationen", "Show", 23, 15, "Michael Mittermeier live!", "Comedy"},
+        {"SAT.1", 20, 15, 22, 45, "Jumanji: The Next Level", "Action", 22, 45, "Ghostbusters: Legacy", "Komödie"},
+        {"ProSieben", 20, 15, 22, 50, "Schlag den Star", "Show", 22, 50, "Schlag den Star (Fortsetzung)", "Show"},
+        {"VOX", 20, 15, 22, 30, "Kitchen Impossible – Weihnachtsspecial", "Kochshow", 22, 30, "Grill den Henssler", "Kochshow"},
+        {"Kabel Eins", 20, 15, 22, 40, "Kevin – Allein zu Haus", "Komödie", 22, 40, "Kevin – Allein in New York", "Komödie"},
+        {"RTLZWEI", 20, 15, 22, 10, "Die Geissens", "Doku-Soap", 22, 10, "Die Geissens", "Doku-Soap"},
+        {"MDR Sachsen", 20, 15, 21, 45, "Advent im Erzgebirge", "Musik", 21, 45, "MDR aktuell", "Nachrichten"},
+        {"3sat", 20, 15, 21, 50, "Der Nussknacker", "Ballett", 21, 50, "Kulturzeit extra", ""}};
+    t.tv.nRows = 10;
+    for (int i = 0; i < 10; i++) {
+      TvRow &r = t.tv.row[i];
+      strcpy(r.channel, rows[i].ch);
+      r.hasNow = r.hasNext = true;
+      int st = rows[i].sh * 60 + rows[i].sm, en = rows[i].eh * 60 + rows[i].em, now = 20 * 60 + 43;
+      r.now = {(int8_t)rows[i].sh, (int8_t)rows[i].sm, (int8_t)rows[i].eh, (int8_t)rows[i].em,
+               (uint8_t)((now - st) * 100 / (en - st)), (int16_t)(en - now), "", ""};
+      snprintf(r.now.title, sizeof r.now.title, "%s", rows[i].ti);
+      snprintf(r.now.genre, sizeof r.now.genre, "%s", rows[i].ge);
+      r.next = {(int8_t)rows[i].nh, (int8_t)rows[i].nm, 0, 0, 0, 0, "", ""};
+      snprintf(r.next.title, sizeof r.next.title, "%s", rows[i].nt);
+      snprintf(r.next.genre, sizeof r.next.genre, "%s", rows[i].ng);
+    }
+    shots[ns++] = {"tv", t};
+    MainView f = t;  // Abruf fehlgeschlagen
+    f.tv.error = true;
+    f.tv.nRows = 0;
+    shots[ns++] = {"tv_fehler", f};
   }
+
   for (int i = 0; i < ns; i++) {
     ui::renderMain(c, shots[i].v);
     snprintf(path, sizeof path, "%s/neu_%s_klassisch.ppm", out, shots[i].name);

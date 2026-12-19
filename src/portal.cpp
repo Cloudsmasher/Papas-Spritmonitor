@@ -18,6 +18,7 @@
 #include "store.h"
 #include "ui/calendar.h"
 #include "ui/insights.h"
+#include "ui/tv.h"
 #include "version.h"
 
 namespace portal {
@@ -149,6 +150,17 @@ static void handleConfig() {
   d["tank"] = cfg.tankLiters;
   d["fav"] = cfg.favId;
   d["favName"] = cfg.favName;
+  d["tv"] = cfg.tvEnabled;
+  {
+    static tv::Channel ch[tv::MAX_CHANNELS];
+    int n = tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS);
+    JsonArray a = d["tvc"].to<JsonArray>();
+    for (int i = 0; i < n; i++) {
+      JsonObject o = a.add<JsonObject>();
+      o["id"] = ch[i].id;
+      o["name"] = ch[i].name;
+    }
+  }
   d["ov"] = cfg.ovEnabled;
   d["ovi"] = cfg.ovInterval;
   {
@@ -267,6 +279,34 @@ static void handleSave() {
     repo.trim();
     if (repo.length() && repo.indexOf('/') <= 0) return sendErr("GitHub-Repo bitte als benutzer/repo angeben.");
     cfg.repo = repo;
+    // Fernsehprogramm: Sender als "id|Name" je Zeile, Reihenfolge wie im Portal
+    cfg.tvEnabled = server.arg("tv") == "1";
+    if (server.hasArg("tvc")) {
+      String in = server.arg("tvc"), out;
+      int n = 0, p = 0;
+      while (p < (int)in.length() && n < tv::MAX_CHANNELS) {
+        int e = in.indexOf('\n', p);
+        if (e < 0) e = in.length();
+        String line = in.substring(p, e);
+        p = e + 1;
+        int bar = line.indexOf('|');
+        if (bar <= 0) continue;
+        String id = line.substring(0, bar), name = line.substring(bar + 1);
+        bool digits = id.length() < 12;
+        for (size_t i = 0; i < id.length(); i++)
+          if (!isdigit((unsigned char)id[i])) digits = false;
+        name.replace("|", " ");
+        name.replace("\r", "");
+        name.trim();
+        if (!digits || !name.length()) continue;
+        if (name.length() > 30) name = name.substring(0, 30);
+        out += id + "|" + name + "\n";
+        n++;
+      }
+      cfg.tvChannels = out;
+    }
+    if (!cfg.tvEnabled) cfg.page = 0;
+
     // Bus und Bahn
     cfg.ovEnabled = server.arg("ov") == "1";
     int ovi = server.arg("ovi").toInt();
@@ -306,6 +346,21 @@ static void handleSave() {
 }
 
 // Stationen im Umkreis aus der letzten Preisabfrage (für die Lieblingstankstelle)
+// Alle Sender von MagentaTV für die Auswahl im Portal (braucht das Heim-WLAN)
+static void handleTvChannels() {
+  touch();
+  static String cache;
+  if (!cache.length()) {
+    if (WiFi.status() != WL_CONNECTED) return sendErr("Die Senderliste gibt es erst, wenn das Display mit dem WLAN verbunden ist.");
+    if (!svc::tvChannelList(cache)) {
+      cache = "";
+      return sendErr("Die Senderliste konnte nicht geladen werden.");
+    }
+  }
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "application/json", cache);
+}
+
 static void handleStations() {
   touch();
   server.sendHeader("Cache-Control", "no-store");
@@ -619,6 +674,7 @@ static void startServer() {
   server.on("/api/save", HTTP_POST, handleSave);
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/stations", HTTP_GET, handleStations);
+  server.on("/api/tvchannels", HTTP_GET, handleTvChannels);
   server.on("/api/events", HTTP_GET, handleEventsGet);
   server.on("/api/events", HTTP_POST, handleEventsSave);
   server.on("/api/shifts", HTTP_GET, handleShiftsGet);

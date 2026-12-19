@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "store.h"
+#include "ui/tv.h"
 
 namespace svc {
 
@@ -44,5 +45,12 @@ void vvoFindStop(const String &query, StopResult &r);
 bool vvoLearn(transit::Conn &c, String &error);
 // Nächste passende Abfahrten an der Start-Haltestelle
 bool vvoDepartures(const transit::Conn &c, TransitCache &out);
+
+// ---------------------------------------------------------------- Fernsehprogramm (MagentaTV)
+// Programm der Sender von from bis to (UTC) laden. items[i]/counts[i] je Sender.
+// Gibt die Anzahl der Sender zurück, deren Programm geladen wurde (0 = Fehler).
+int tvLoad(const tv::Channel *ch, int n, int64_t from, int64_t to, tv::Item (*items)[tv::MAX_ITEMS], int *counts);
+// Alle Sender als JSON-Liste [{"id":"373","name":"Das Erste","no":1},…] für das Portal
+bool tvChannelList(String &json);
 
 }  // namespace svc

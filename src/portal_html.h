@@ -73,11 +73,12 @@ footer b{color:#1e8c3c}
   <label class="chk"><input type="checkbox" id="f0">Super E5</label>
   <label class="chk"><input type="checkbox" id="f1">Super E10</label>
   <label class="chk"><input type="checkbox" id="f2">Diesel</label>
-  <div class="hint">Mit den Pfeiltasten am Display schaltest du zwischen den ausgewählten Sorten um (mittlere Taste = nächste, linke Taste = vorherige). Super E5 wird immer zuerst angezeigt.</div>
+  <div class="hint">Mit den Pfeiltasten am Display blätterst du durch die ausgewählten Sorten (mittlere Taste = weiter, linke Taste = zurück), danach kommt die Seite „Jetzt im TV“, falls eingeschaltet. Super E5 wird immer zuerst angezeigt.</div>
   <label for="lay">Ansicht</label><select id="lay"><option value="0">Klassisch</option><option value="1">Modern</option></select>
   <div class="hint">Klassisch: schlichte Liste. Modern: Karten mit großen Preisen und Wetterkachel. Beide zeigen dieselben Informationen.</div>
   <label for="intv">Preise aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
   <label><input type="checkbox" id="night">Nachtpause (keine Updates)</label>
+  <div class="row"><div><label for="nfrom">von</label><input id="nfrom" type="time"></div><div><label for="nto">bis</label><input id="nto" type="time"></div></div>
   <label for="fav">Lieblingstankstelle</label><select id="fav"><option value="">Keine</option></select>
   <div class="hint" id="fav_h">Wird immer mit Stern angezeigt. Ist sie nicht unter den angezeigten günstigsten, steht sie auf dem letzten Platz mit ihrem echten Rang.</div>
   <label for="tank">Tankinhalt in Litern</label><input id="tank" type="number" min="0" max="150">
@@ -98,7 +99,12 @@ footer b{color:#1e8c3c}
   <div class="hint">Haltestellennamen wie auf dem Fahrplan. Beim Speichern sucht das Display die Haltestellen und merkt sich die Linien, die ohne Umsteigen fahren. Das Ergebnis steht danach hier.</div>
   <div class="hint" id="ov_h"></div>
   </div>
-  <div class="row"><div><label for="nfrom">von</label><input id="nfrom" type="time"></div><div><label for="nto">bis</label><input id="nto" type="time"></div></div>
+  <label><input type="checkbox" id="tv">Seite „Jetzt im TV“ anzeigen</label>
+  <div class="hint">Mit den Pfeiltasten am Display blätterst du nach den Spritsorten weiter zur TV-Seite: was gerade läuft und was danach kommt. Ab 11 Sendern gibt es eine zweite TV-Seite (höchstens 20 Sender). Programmdaten: MagentaTV.</div>
+  <label>Sender (Reihenfolge wie auf dem Display)</label>
+  <div id="tv_list"></div>
+  <div class="row" style="margin-top:8px"><div><select id="tv_add"><option value="">Senderliste wird geladen …</option></select></div><div style="flex:0 0 auto"><button class="sec" style="margin-top:0;padding:10px 14px" onclick="tvAdd()">Hinzufügen</button></div></div>
+  <div class="hint" id="tv_h">Änderungen werden mit „Speichern“ übernommen.</div>
   <div id="adm_new"><label for="adm">Admin-Passwort festlegen (für den Geschenkmodus)</label><input id="adm" type="password" autocomplete="new-password" placeholder="mind. 6 Zeichen">
   <div class="hint">Nur einmal nötig. Ohne Admin-Passwort bleibt der Reiter „Geschenkmodus" gesperrt.</div></div>
   <details><summary>Erweitert</summary><label for="repo">GitHub-Repo für Updates (benutzer/repo)</label><input id="repo" placeholder="Standard"></details>
@@ -196,10 +202,11 @@ async function load(){
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('ov').checked=!!C.ov;$('ovi').value=C.ovi||10;for(let i=0;i<2;i++){const c=(C.ovConn||[])[i]||{};$('ov'+(i+1)+'f').value=c.from||'';$('ov'+(i+1)+'t').value=c.to||'';$('ov'+(i+1)+'_h').textContent=c.lines?('Linien: '+c.lines):''}
  $('ov_h').textContent=C.ovStatus||'';ovShow();
+ $('tv').checked=!!C.tv;TVC=C.tvc||[];tvDraw();
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
  if(C.mode=='gift'){$('simple').classList.remove('hide');$('advbox').appendChild($('full'));}
- scan(0);stations();evLoad();shWd();shLoad();
+ scan(0);stations();tvChannels();evLoad();shWd();shLoad();
 }
 async function stations(){
  let l=[];try{l=await J('/api/stations')}catch(e){}
@@ -296,13 +303,40 @@ async function scan(r){
  if(s.scanning){setTimeout(()=>scan(0),1500)}
  fillSel($('ssid'),$('ssid_m'),s.list||[]);fillSel($('s_ssid'),$('s_ssid_m'),s.list||[]);
 }
+let TVC=[];
+function tvDraw(){
+ const l=$('tv_list');l.innerHTML='';
+ if(!TVC.length){l.innerHTML='<p class="hint">Keine Sender ausgewählt.</p>';return}
+ TVC.forEach((c,i)=>{const d=document.createElement('div');d.className='ev';
+  d.innerHTML='<span class="i" style="font-size:16px;font-weight:700">'+(i+1)+'</span><span class="t"><b>'+esc(c.name)+'</b></span>'+
+   '<button style="color:#141414;border-color:#141414" onclick="tvMove('+i+',-1)"'+(i?'':' disabled')+'>▲</button>'+
+   '<button style="color:#141414;border-color:#141414" onclick="tvMove('+i+',1)"'+(i<TVC.length-1?'':' disabled')+'>▼</button>'+
+   '<button onclick="tvDel('+i+')">✕</button>';l.appendChild(d)});
+}
+function tvMove(i,d){const j=i+d;if(j<0||j>=TVC.length)return;const t=TVC[i];TVC[i]=TVC[j];TVC[j]=t;tvDraw()}
+function tvDel(i){TVC.splice(i,1);tvDraw()}
+function tvAdd(){
+ const s=$('tv_add');if(!s.value)return;
+ if(TVC.length>=20){$('tv_h').textContent='Es passen höchstens 20 Sender auf die TV-Seiten.';return}
+ if(TVC.find(c=>c.id==s.value)){$('tv_h').textContent='Dieser Sender ist schon in der Liste.';return}
+ TVC.push({id:s.value,name:s.selectedOptions[0].dataset.n});tvDraw();s.value='';
+ $('tv_h').textContent='Änderungen werden mit „Speichern“ übernommen.';
+}
+async function tvChannels(){
+ let l=null;try{l=await J('/api/tvchannels')}catch(e){}
+ const s=$('tv_add');
+ if(!Array.isArray(l)||!l.length){s.innerHTML='<option value="">'+esc((l&&l.error)||'Senderliste nicht verfügbar')+'</option>';return}
+ s.innerHTML='<option value="">Sender wählen …</option>';
+ for(const x of l){const o=document.createElement('option');o.value=x.id;o.textContent=x.no+'  '+x.name;o.dataset.n=x.name;s.appendChild(o)}
+}
 function ovShow(){$('ovbox').classList.toggle('hide',!$('ov').checked)}
 function ssidOf(sel,man){return $(sel).value=='__m'?$(man).value.trim():$(sel).value}
 async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
   rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,tank:$('tank').value||0,fav:$('fav').value,favn:($('fav').selectedOptions[0]||{dataset:{}}).dataset.n||'',night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim(),
-  ov:$('ov').checked?1:0,ovi:$('ovi').value,ov1f:$('ov1f').value.trim(),ov1t:$('ov1t').value.trim(),ov2f:$('ov2f').value.trim(),ov2t:$('ov2t').value.trim()};
+  ov:$('ov').checked?1:0,ovi:$('ovi').value,ov1f:$('ov1f').value.trim(),ov1t:$('ov1t').value.trim(),ov2f:$('ov2f').value.trim(),ov2t:$('ov2t').value.trim(),
+  tv:$('tv').checked?1:0,tvc:TVC.map(c=>c.id+'|'+c.name).join('\n')};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);
  if(!r.ok){msg('msg',esc(r.error),'err');return}

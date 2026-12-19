@@ -8,6 +8,10 @@
 
 #include "hw.h"
 #include "net.h"
+#include "version.h"
+
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
 #include "ui/calendar.h"
 #include "ui/ono.h"
 
@@ -483,6 +487,176 @@ bool vvoDepartures(const transit::Conn &c, TransitCache &out) {
   std::sort(out.deps, out.deps + out.nDeps, [](const transit::Dep &a, const transit::Dep &b) {
     return a.sched + a.delay * 60 < b.sched + b.delay * 60;
   });
+  return true;
+}
+
+// ---------------------------------------------------------------- Fernsehprogramm (MagentaTV)
+// Programmdaten der Magenta-TV-App (inoffiziell). Ablauf: als Gast anmelden („Authenticate“),
+// Sitzungs-Cookies und CSRF-Token merken, dann je Sender „PlayBillList“. Eine Verbindung für alles.
+
+namespace {
+struct MgSession {
+  NetworkClientSecure client;
+  HTTPClient http;
+  String cookies;  // "A=1; B=2"
+  String csrf;
+};
+}  // namespace
+
+static const char *MG = "https://api.prod.sngtv.magentatv.de/EPG/JSON/";
+
+static void mgSetCookie(MgSession &s, const String &nameValue) {
+  int eq = nameValue.indexOf('=');
+  if (eq <= 0) return;
+  String name = nameValue.substring(0, eq);
+  // gleichnamigen Eintrag ersetzen
+  String out;
+  int p = 0;
+  while (p < (int)s.cookies.length()) {
+    int e = s.cookies.indexOf("; ", p);
+    if (e < 0) e = s.cookies.length();
+    String part = s.cookies.substring(p, e);
+    if (!part.startsWith(name + "=")) out += (out.length() ? "; " : "") + part;
+    p = e + 2;
+  }
+  out += (out.length() ? "; " : "") + nameValue;
+  s.cookies = out;
+  if (name == "CSRFSESSION") s.csrf = nameValue.substring(eq + 1);
+}
+
+static int mgPost(MgSession &s, const String &path, const String &json, String &body) {
+  s.http.setReuse(true);
+  s.http.setTimeout(12000);
+  s.http.setConnectTimeout(8000);
+  if (!s.http.begin(s.client, String(MG) + path)) return -100;
+  s.http.setUserAgent(API_USER_AGENT);
+  s.http.addHeader("Content-Type", "application/json");
+  s.http.addHeader("Accept", "application/json");
+  if (s.cookies.length()) s.http.addHeader("Cookie", s.cookies);
+  if (s.csrf.length()) s.http.addHeader("X_CSRFToken", s.csrf);
+  s.http.collectAllHeaders();
+  int code = s.http.POST(json);
+  if (code > 0) {
+    for (int i = 0; i < s.http.headers(); i++) {
+      if (!s.http.headerName(i).equalsIgnoreCase("Set-Cookie")) continue;
+      String v = s.http.header(i);
+      int semi = v.indexOf(';');
+      mgSetCookie(s, semi > 0 ? v.substring(0, semi) : v);
+    }
+    body = s.http.getString();
+  }
+  s.http.end();
+  return code;
+}
+
+static bool mgAuth(MgSession &s) {
+  s.cookies = "";
+  s.csrf = "";
+  String body;
+  int code = mgPost(s, "Authenticate?SID=firstup&T=PC_firefox_75",
+                    "{\"terminalid\":\"00:00:00:00:00:00\",\"mac\":\"00:00:00:00:00:00\",\"terminaltype\":\"WEBTV\","
+                    "\"utcEnable\":1,\"timezone\":\"Etc/GMT0\",\"userType\":3,\"terminalvendor\":\"Unknown\"}",
+                    body);
+  bool ok = code == 200 && body.indexOf("\"retcode\":\"0\"") >= 0 && s.csrf.length();
+  LOG.printf("[tv] Anmeldung: HTTP %d, %s\n", code, ok ? "ok" : "fehlgeschlagen");
+  return ok;
+}
+
+int tvLoad(const tv::Channel *ch, int n, int64_t from, int64_t to, tv::Item (*items)[tv::MAX_ITEMS], int *counts) {
+  static MgSession s;  // groß (TLS), deshalb nicht auf dem Stack
+  s.client.useBuiltinCACertBundle();
+  for (int i = 0; i < n; i++) counts[i] = 0;
+  if (!mgAuth(s)) {
+    s.client.stop();
+    return 0;
+  }
+  char a[16], b[16];
+  tv::fmtRequestTime(from, a, sizeof a);
+  tv::fmtRequestTime(to, b, sizeof b);
+  JsonDocument filter;
+  JsonObject fp = filter["playbilllist"][0].to<JsonObject>();
+  for (const char *f : {"name", "starttime", "endtime", "genres"}) fp[f] = true;
+  filter["retcode"] = true;
+  int okCount = 0;
+  bool reauth = false;
+  for (int i = 0; i < n; i++) {
+    String json = String("{\"count\":-1,\"isFillProgram\":1,\"offset\":0,\"properties\":[{\"include\":"
+                         "\"endtime,genres,name,starttime\",\"name\":\"playbill\"}],\"type\":2,\"begintime\":\"") +
+                  a + "\",\"channelid\":\"" + ch[i].id + "\",\"endtime\":\"" + b + "\"}";
+    String body;
+    int code = mgPost(s, "PlayBillList?SID=ottall&T=PC_firefox_75", json, body);
+    JsonDocument doc;
+    bool parsed = code == 200 && !deserializeJson(doc, body, DeserializationOption::Filter(filter));
+    if (parsed && !doc["playbilllist"].is<JsonArrayConst>() && !reauth && (doc["retcode"] | "")[0] == '-') {
+      // Sitzung abgelaufen: einmal neu anmelden und diesen Sender wiederholen
+      reauth = true;
+      if (mgAuth(s)) {
+        i--;
+        continue;
+      }
+      break;
+    }
+    if (!parsed) {
+      LOG.printf("[tv] %s: HTTP %d\n", ch[i].name, code);
+      continue;
+    }
+    int k = 0;
+    for (JsonObjectConst p : doc["playbilllist"].as<JsonArrayConst>()) {
+      if (k >= tv::MAX_ITEMS) break;
+      tv::Item &it = items[i][k];
+      if (!tv::parseTime(p["starttime"] | "", it.start) || !tv::parseTime(p["endtime"] | "", it.end)) continue;
+      snprintf(it.title, sizeof it.title, "%s", p["name"] | "");
+      tv::firstGenre(p["genres"] | "", it.genre, sizeof it.genre);
+      k++;
+    }
+    counts[i] = k;
+    okCount++;
+  }
+  s.client.stop();
+  LOG.printf("[tv] Programm für %d von %d Sendern geladen\n", okCount, n);
+  return okCount;
+}
+
+bool tvChannelList(String &out) {
+  static MgSession s;
+  s.client.useBuiltinCACertBundle();
+  if (!mgAuth(s)) {
+    s.client.stop();
+    return false;
+  }
+  String body;
+  int code = mgPost(s, "AllChannel?SID=first&T=PC_firefox_75",
+                    "{\"properties\":[{\"name\":\"logicalChannel\",\"include\":\"/channellist/logicalChannel/contentId,"
+                    "/channellist/logicalChannel/name,/channellist/logicalChannel/chanNo\"}],\"metaDataVer\":\"Channel/1.1\","
+                    "\"channelNamespace\":\"2\",\"filterlist\":[{\"key\":\"IsHide\",\"value\":\"-1\"}],\"returnSatChannel\":0}",
+                    body);
+  s.client.stop();
+  LOG.printf("[tv] Senderliste: HTTP %d, %u Bytes\n", code, (unsigned)body.length());
+  if (code != 200) return false;
+  JsonDocument doc;
+  if (deserializeJson(doc, body)) return false;
+  struct E {
+    int no;
+    const char *id, *name;
+  };
+  std::vector<E> list;
+  for (JsonObjectConst c : doc["channellist"].as<JsonArrayConst>()) {
+    int no = atoi(c["chanNo"] | "0");
+    if (no <= 0 || no >= 900) continue;  // Test- und Sonderkanäle
+    list.push_back({no, c["contentId"] | "", c["name"] | ""});
+  }
+  if (list.empty()) return false;
+  std::sort(list.begin(), list.end(), [](const E &a, const E &b) { return a.no < b.no; });
+  JsonDocument o;
+  JsonArray a = o.to<JsonArray>();
+  for (const E &e : list) {
+    JsonObject x = a.add<JsonObject>();
+    x["id"] = e.id;
+    x["name"] = e.name;
+    x["no"] = e.no;
+  }
+  out = "";
+  serializeJson(o, out);
   return true;
 }
 

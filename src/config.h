@@ -32,6 +32,9 @@ struct Settings {
   bool ovEnabled = false;   // Bus und Bahn anzeigen (ersetzt Platz 4)
   uint8_t ovInterval = 10;  // Abfahrten aktualisieren alle … Minuten
   String ovConn;            // Verbindungen, Format siehe transit::parseConns
+  bool tvEnabled = true;    // Seite „Jetzt im TV“ (mit den Pfeiltasten erreichbar)
+  String tvChannels;        // Sender, Format siehe tv::parseChannels
+  uint8_t page = 0;         // angezeigte Seite: 0 = Spritpreise, 1… = TV-Seite
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"
@@ -51,6 +54,10 @@ void configClearWifi();
 Fuel firstFuel();
 // nächste/vorherige ausgewählte Sorte (dir = +1 / -1)
 Fuel stepFuel(Fuel f, int dir);
+// Pfeiltasten: durch alle Seiten blättern (ausgewählte Sorten, dann die TV-Seiten)
+void stepPage(int dir);
+// Anzahl der TV-Seiten (0 = TV-Seite aus oder keine Sender)
+int tvPages();
 
 String hashPassword(const String &salt, const String &pw);
 bool checkAdminPassword(const String &pw);

@@ -35,6 +35,27 @@ struct TransitDep {
   bool cancelled;   // fällt aus
   char line[8];     // Linie dieser Abfahrt, z. B. "S1" (leer = Linie der Verbindung)
 };
+// Fernsehprogramm: je Sender die laufende und die nächste Sendung
+struct TvShow {
+  int8_t sh, sm;    // Beginn (lokal)
+  int8_t eh, em;    // Ende (lokal)
+  uint8_t pct;      // schon gelaufen in Prozent
+  int16_t leftMin;  // noch … Minuten
+  char title[64];
+  char genre[24];
+};
+struct TvRow {
+  char channel[32];
+  bool hasNow, hasNext;
+  TvShow now, next;
+};
+struct TvView {
+  int page, nPages;  // 1-basiert
+  int nRows;
+  TvRow row[10];
+  bool error;        // Programm konnte nicht geladen werden
+};
+
 struct TransitView {
   uint8_t kind;     // 0 = Bus, 1 = Zug/S-Bahn, 2 = Straßenbahn (wie transit::Kind)
   char line[8];     // "65", "S"
@@ -118,6 +139,9 @@ struct MainView {
   bool priceInSub;
   int priceH, priceM;
   bool priceStale;
+  // Seite „Jetzt im TV“ statt der Spritpreise (Pfeiltasten)
+  bool tvPage;
+  TvView tv;
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;
 

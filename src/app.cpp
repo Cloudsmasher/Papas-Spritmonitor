@@ -14,6 +14,7 @@
 #include "ui/calendar.h"
 #include "ui/render.h"
 #include "ui/schedule.h"
+#include "ui/tv.h"
 #include "version.h"
 
 namespace app {
@@ -161,6 +162,67 @@ void applyPrices(const svc::PriceResult &r, time_t now) {
   saveStationList(r.stationList);
 }
 
+// ---------------------------------------------------------------- Fernsehprogramm
+// Programm nur der angezeigten Seite, im PSRAM (nicht gespeichert)
+static tv::Item (*tvItems)[tv::MAX_ITEMS] = nullptr;
+static int tvCounts[tv::PER_PAGE];
+static bool tvLoaded = false;
+
+// angezeigte TV-Seite (1…), 0 = Spritpreise
+static int tvPageShown() { return (cfg.page && cfg.page <= tvPages()) ? cfg.page : 0; }
+
+// Programm der Sender auf der angezeigten TV-Seite laden (laufende Sendung kann Stunden vorher begonnen haben)
+static void fetchTv(time_t now) {
+  static tv::Channel ch[tv::MAX_CHANNELS];
+  int n = tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS);
+  int first = (tvPageShown() - 1) * tv::PER_PAGE;
+  int cnt = n - first < tv::PER_PAGE ? n - first : tv::PER_PAGE;
+  if (cnt <= 0) return;
+  if (!tvItems) {
+    size_t sz = sizeof(tv::Item) * tv::MAX_ITEMS * tv::PER_PAGE;
+    tvItems = (tv::Item(*)[tv::MAX_ITEMS])ps_malloc(sz);
+    if (!tvItems) tvItems = (tv::Item(*)[tv::MAX_ITEMS])malloc(sz);
+    if (!tvItems) return;
+  }
+  tvLoaded = svc::tvLoad(ch + first, cnt, now - 6 * 3600, now + 8 * 3600, tvItems, tvCounts) > 0;
+}
+
+static void fillTvShow(TvShow &o, const tv::Item &it, time_t now) {
+  struct tm a, b;
+  time_t s = (time_t)it.start, e = (time_t)it.end;
+  localtime_r(&s, &a);
+  localtime_r(&e, &b);
+  o.sh = a.tm_hour;
+  o.sm = a.tm_min;
+  o.eh = b.tm_hour;
+  o.em = b.tm_min;
+  int64_t len = it.end - it.start;
+  o.pct = len > 0 && now > it.start ? (uint8_t)((now - it.start) * 100 / len) : 0;
+  int64_t left = (it.end - now + 59) / 60;
+  o.leftMin = (int16_t)(left < 0 ? 0 : (left > 9999 ? 9999 : left));
+  snprintf(o.title, sizeof o.title, "%s", it.title);
+  snprintf(o.genre, sizeof o.genre, "%s", it.genre);
+}
+
+static void buildTv(TvView &t, time_t now) {
+  static tv::Channel ch[tv::MAX_CHANNELS];
+  int n = tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS);
+  t.page = tvPageShown();
+  t.nPages = tv::pages(n);
+  t.error = !tvLoaded;
+  if (t.error) return;
+  int first = (t.page - 1) * tv::PER_PAGE;
+  for (int i = first; i < n && t.nRows < tv::PER_PAGE; i++) {
+    TvRow &r = t.row[t.nRows++];
+    snprintf(r.channel, sizeof r.channel, "%s", ch[i].name);
+    int a, b;
+    int k = i - first;
+    tv::nowNext(tvItems[k], tvCounts[k], now, a, b);
+    if ((r.hasNow = a >= 0)) fillTvShow(r.now, tvItems[k][a], now);
+    if ((r.hasNext = b >= 0)) fillTvShow(r.next, tvItems[k][b], now);
+  }
+}
+
 static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, const String &ip) {
   memset(&v, 0, sizeof v);
   struct tm lt;
@@ -183,8 +245,18 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   }
   v.stale = store.lastError != ERR_NONE;
 
+  // Seite „Jetzt im TV“: Kopfleiste zeigt die Uhrzeit der Anzeige
+  if (tvPageShown()) {
+    v.tvPage = true;
+    buildTv(v.tv, now);
+    v.hasData = true;
+    v.dataHour = lt.tm_hour;
+    v.dataMin = lt.tm_min;
+    v.stale = !wifiOk;
+  }
+
   // Bus und Bahn: nächste Abfahrten aus dem Zwischenspeicher
-  if (cfg.ovEnabled) {
+  if (cfg.ovEnabled && !v.tvPage) {
     static transit::Conn conns[transit::MAX_CONN];
     int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
     for (int c = 0; c < nc; c++) {
@@ -229,7 +301,7 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   v.batteryPct = hw::batteryPercent(bv);
   LOG.printf("[bat] %.2f V = %d %%\n", bv, v.batteryPct);
 
-  if (store.lastError != ERR_NONE) {
+  if (store.lastError != ERR_NONE && !v.tvPage) {  // Preisfehler gehören nicht auf die TV-Seite
     snprintf(v.statusNote, sizeof v.statusNote, "%s", store.errorMsg);
     v.noteError = true;
   } else if (cfg.lastVersion.length() && cfg.lastVersion != FW_VERSION) {
@@ -510,7 +582,8 @@ void runCycle(bool alreadyOnline, bool timerWake) {
       if (wxOk) store.wx = w;
     }
     maybeFetchOno(now);
-    if (cfg.ovEnabled) fetchTransit(now, fuelDue);
+    if (tvPageShown()) fetchTv(now);
+    else if (cfg.ovEnabled) fetchTransit(now, fuelDue);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
   } else {
@@ -525,7 +598,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     // Zeitplan der Preise (mit Zufallsanteil) nur nach einer Abfrage neu würfeln
     if (fuelDue || !store.nextFuelAt || store.nextFuelAt <= now) store.nextFuelAt = computeNextWake(now);
     next = (time_t)store.nextFuelAt;
-    if (cfg.ovEnabled && cfg.ovConn.length()) {
+    if (cfg.ovEnabled && cfg.ovConn.length() && !tvPageShown()) {
       // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
       // aber nicht in der Nachtpause
       time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);

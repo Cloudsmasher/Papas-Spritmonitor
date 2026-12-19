@@ -20,6 +20,7 @@ namespace app {
 
 static const int WEATHER_MAX_AGE_S = 55 * 60;
 static const int MIN_FETCH_GAP_S = 5 * 60;
+static const int OV_RELEARN_S = 3 * 86400;  // Linien/Richtungen alle 3 Tage neu lernen
 
 // lokale Zeit als "Epoche" (für Tagesrechnungen und den Zeitplan)
 static int64_t localEpoch(time_t utc) {
@@ -181,6 +182,48 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     v.dataMin = ft.tm_min;
   }
   v.stale = store.lastError != ERR_NONE;
+
+  // Bus und Bahn: nächste Abfahrten aus dem Zwischenspeicher
+  if (cfg.ovEnabled) {
+    static transit::Conn conns[transit::MAX_CONN];
+    int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
+    for (int c = 0; c < nc; c++) {
+      TransitView &t = v.tr[v.nTransit++];
+      const transit::Conn &cn = conns[c];
+      t.kind = cn.nPairs ? cn.pairs[0].kind : (uint8_t)transit::KIND_BUS;
+      transit::badge(cn, t.line, sizeof t.line);
+      transit::displayName(cn.fromName, t.from, sizeof t.from);
+      transit::displayName(cn.toName, t.to, sizeof t.to);
+      const TransitCache &tc = store.ov[c];
+      // nur Abfahrten aus einem Abruf, der höchstens 3 h zurückliegt
+      if (!tc.fetched || now - tc.fetched > 3 * 3600) continue;
+      int ix[2];
+      int k = transit::upcoming(tc.deps, tc.nDeps, now, ix, 2);
+      for (int i = 0; i < k; i++) {
+        const transit::Dep &d = tc.deps[ix[i]];
+        TransitDep &o = t.dep[t.nDep++];
+        struct tm dt;
+        time_t s = (time_t)d.sched;
+        localtime_r(&s, &dt);
+        o.h = dt.tm_hour;
+        o.m = dt.tm_min;
+        o.delay = d.delay > 99 ? 99 : d.delay;
+        o.cancelled = d.cancelled;
+        snprintf(o.line, sizeof o.line, "%s", d.line);
+      }
+    }
+    if (v.nTransit) {
+      // Das Display aktualisiert öfter als die Preise: Kopfleiste = Uhrzeit der Anzeige,
+      // der Stand der Preise steht bei der Sorte
+      v.priceInSub = v.hasData;
+      v.priceH = v.dataHour;
+      v.priceM = v.dataMin;
+      v.priceStale = v.stale;
+      v.dataHour = lt.tm_hour;
+      v.dataMin = lt.tm_min;
+      v.stale = !wifiOk;
+    }
+  }
   v.wifiOk = wifiOk;
   float bv = hw::batteryVolts();
   v.batteryPct = hw::batteryPercent(bv);
@@ -191,6 +234,9 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     v.noteError = true;
   } else if (cfg.lastVersion.length() && cfg.lastVersion != FW_VERSION) {
     snprintf(v.statusNote, sizeof v.statusNote, "Aktualisiert auf v%s", FW_VERSION);
+  } else if (v.nTransit && store.ovError && wifiOk) {
+    snprintf(v.statusNote, sizeof v.statusNote, "Bus/Bahn: keine aktuellen Abfahrten");
+    v.noteError = true;
   }
 
   Fuel fu = cfg.fuel;
@@ -215,13 +261,15 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     }
     idx[j + 1] = x;
   }
-  v.nStations = n < 4 ? n : 4;
-  // Lieblingstankstelle: steht sie nicht unter den 4 günstigsten, ersetzt sie Platz 4
+  // mit Bus und Bahn nur 3 Tankstellen
+  int rows = v.nTransit ? 3 : 4;
+  v.nStations = n < rows ? n : rows;
+  // Lieblingstankstelle: steht sie nicht unter den angezeigten, ersetzt sie die letzte Zeile
   if (cfg.favId.length()) {
     for (int k = 0; k < n; k++)
       if (cfg.favId == store.st[idx[k]].id) {
-        if (k >= 4) {
-          idx[3] = idx[k];
+        if (k >= rows) {
+          idx[rows - 1] = idx[k];
         }
         break;
       }
@@ -369,7 +417,54 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   v.nightToM = cfg.nightTo % 60;
 }
 
-void runCycle(bool alreadyOnline) {
+// Abfahrten aller Verbindungen holen; alle paar Tage auch die Linien neu lernen
+static void fetchTransit(time_t now, bool mayRelearn) {
+  static transit::Conn conns[transit::MAX_CONN];
+  int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
+  if (!nc) return;
+  if (mayRelearn && (!store.ovLearnedAt || now - store.ovLearnedAt > OV_RELEARN_S || now < store.ovLearnedAt)) {
+    bool all = true;
+    for (int c = 0; c < nc; c++) {
+      String err;
+      transit::Conn tmp = conns[c];
+      if (svc::vvoLearn(tmp, err)) {
+        // Mit den bisher bekannten Linien zusammenführen: Abends oder am Wochenende fahren nicht alle
+        // Linien, die sollen dadurch nicht verloren gehen
+        for (int i = 0; i < conns[c].nPairs && tmp.nPairs < transit::MAX_PAIRS; i++) {
+          const transit::Pair &o = conns[c].pairs[i];
+          bool known = false;
+          for (int j = 0; j < tmp.nPairs; j++)
+            if (!strcmp(tmp.pairs[j].line, o.line) && !strcmp(tmp.pairs[j].dir, o.dir)) known = true;
+          if (!known) tmp.pairs[tmp.nPairs++] = o;
+        }
+        conns[c] = tmp;
+      } else {  // bei Fehlern die alten Linien behalten
+        all = false;
+        LOG.printf("[vvo] Lernen fehlgeschlagen: %s\n", err.c_str());
+      }
+    }
+    if (all) store.ovLearnedAt = now;
+    static char buf[1400];
+    buf[0] = 0;
+    for (int c = 0; c < nc; c++) transit::appendConn(conns[c], buf, sizeof buf);
+    if (cfg.ovConn != buf) {
+      cfg.ovConn = buf;
+      configSave();
+    }
+  }
+  bool ok = true;
+  for (int c = 0; c < nc; c++) {
+    if (!conns[c].nPairs) continue;
+    TransitCache tc = store.ov[c];
+    if (svc::vvoDepartures(conns[c], tc)) {
+      tc.fetched = now;
+      store.ov[c] = tc;
+    } else ok = false;
+  }
+  store.ovError = !ok;
+}
+
+void runCycle(bool alreadyOnline, bool timerWake) {
   bool online = alreadyOnline || net::connect(cfg.wifiSsid, cfg.wifiPass);
   if (online && cfg.deviceOffset < 0) {
     // esp_random() liefert erst mit aktivem WLAN echte Zufallswerte
@@ -381,11 +476,16 @@ void runCycle(bool alreadyOnline) {
   bool shown = false;
   bool dataOk = false;  // für Rollback-Schutz: hat der Abruf geklappt?
 
+  // Mit Bus und Bahn weckt der Timer öfter; Preise nur, wenn sie laut Zeitplan fällig sind
+  bool fuelDue = !timerWake || !store.nextFuelAt || now >= store.nextFuelAt - 90 || now < store.lastAttempt ||
+                 store.nextFuelAt - now > 6 * 3600;
+  LOG.printf("[cycle] Preise %s\n", fuelDue ? "fällig" : "noch nicht fällig");
+
   if (online) {
     if (!cfg.apiKey.length()) {
       store.lastError = ERR_KEY;
       snprintf(store.errorMsg, sizeof store.errorMsg, "Kein Tankerkönig-API-Key eingetragen");
-    } else if (!store.fetched || now - store.lastAttempt >= MIN_FETCH_GAP_S || now < store.lastAttempt) {
+    } else if (fuelDue && (!store.fetched || now - store.lastAttempt >= MIN_FETCH_GAP_S || now < store.lastAttempt)) {
       store.lastAttempt = now;
       static svc::PriceResult r;
       r = svc::PriceResult();
@@ -400,7 +500,7 @@ void runCycle(bool alreadyOnline) {
         snprintf(store.errorMsg, sizeof store.errorMsg, "%s", r.message.c_str());
       }
     } else {
-      LOG.println("[tk] letzte Abfrage < 5 min her, nutze gespeicherte Daten");
+      LOG.println("[tk] Preise nicht fällig bzw. letzte Abfrage < 5 min her, nutze gespeicherte Daten");
       dataOk = store.lastError == ERR_NONE;
     }
     bool wxOk = store.wx.fetched && now - store.wx.fetched <= WEATHER_MAX_AGE_S && now >= store.wx.fetched;
@@ -410,6 +510,7 @@ void runCycle(bool alreadyOnline) {
       if (wxOk) store.wx = w;
     }
     maybeFetchOno(now);
+    if (cfg.ovEnabled) fetchTransit(now, fuelDue);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
   } else {
@@ -419,7 +520,18 @@ void runCycle(bool alreadyOnline) {
   String ip = online ? WiFi.localIP().toString() : String();
   net::off();
 
-  time_t next = timeOk ? computeNextWake(now) : 0;
+  time_t next = 0;
+  if (timeOk) {
+    // Zeitplan der Preise (mit Zufallsanteil) nur nach einer Abfrage neu würfeln
+    if (fuelDue || !store.nextFuelAt || store.nextFuelAt <= now) store.nextFuelAt = computeNextWake(now);
+    next = (time_t)store.nextFuelAt;
+    if (cfg.ovEnabled && cfg.ovConn.length()) {
+      // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
+      // aber nicht in der Nachtpause
+      time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);
+      if (tw < next && (!sched::inNight(localEpoch(tw), schedParams()) || preShiftWindow(tw))) next = tw;
+    }
+  }
   store.nextWake = next;
   static MainView v;
   buildView(v, now, next, online, ip);

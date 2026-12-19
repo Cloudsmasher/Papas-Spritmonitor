@@ -28,6 +28,21 @@ struct ForecastDay {
   float tmin, tmax;
 };
 
+// Bus und Bahn: eine Verbindung mit den nächsten Abfahrten an der Start-Haltestelle
+struct TransitDep {
+  int8_t h, m;      // planmäßige Abfahrt
+  int8_t delay;     // Verspätung in Minuten (0 = pünktlich)
+  bool cancelled;   // fällt aus
+  char line[8];     // Linie dieser Abfahrt, z. B. "S1" (leer = Linie der Verbindung)
+};
+struct TransitView {
+  uint8_t kind;     // 0 = Bus, 1 = Zug/S-Bahn, 2 = Straßenbahn (wie transit::Kind)
+  char line[8];     // "65", "S"
+  char from[32], to[32];
+  int nDep;
+  TransitDep dep[2];
+};
+
 struct MainView {
   // Datum/Uhrzeit (lokal)
   int year, month, day, wday;  // wday 0 = Montag
@@ -95,6 +110,14 @@ struct MainView {
   char tripCond[2][24];   // "Glätte!", "Regen 40 %", "trocken"
   uint8_t tripLevel[2];   // 0 unkritisch, 1 Regen/Schnee, 2 Glätte
   char iceText[40];  // "Glättegefahr morgen"
+  // Bus und Bahn (ersetzt Platz 4 der Tankstellenliste)
+  int nTransit;
+  TransitView tr[2];
+  // Mit Bus und Bahn aktualisiert das Display öfter als die Preise: "Stand" in der Kopfleiste ist dann
+  // die Uhrzeit der Anzeige, der Zeitpunkt der Preise steht bei der Sorte
+  bool priceInSub;
+  int priceH, priceM;
+  bool priceStale;
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;
 

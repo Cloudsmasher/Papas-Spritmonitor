@@ -131,6 +131,25 @@ int httpsGet(const String &url, String &body, size_t maxLen, bool asBrowser) {
   return code;
 }
 
+int httpsPostJson(const String &url, const String &json, String &body, size_t maxLen) {
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  HTTPClient http;
+  http.setTimeout(15000);
+  http.setConnectTimeout(8000);
+  if (!http.begin(client, url)) return -100;
+  http.setUserAgent(API_USER_AGENT);
+  http.addHeader("Content-Type", "application/json");
+  http.addHeader("Accept", "application/json");
+  int code = http.POST(json);
+  if (code > 0) {
+    body = http.getString();
+    if (body.length() > maxLen) body = body.substring(0, maxLen);
+  }
+  http.end();
+  return code;
+}
+
 String urlEncode(const String &s) {
   String o;
   const char *hex = "0123456789ABCDEF";

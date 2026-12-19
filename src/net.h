@@ -16,5 +16,8 @@ bool timeValid();
 // Gibt den HTTP-Status zurück (negativ bei Verbindungsfehlern).
 int httpsGet(const String &url, String &body, size_t maxLen = 64 * 1024, bool asBrowser = false);
 
+// HTTPS-POST mit JSON-Inhalt (für die VVO-Schnittstelle). Rückgabe wie httpsGet.
+int httpsPostJson(const String &url, const String &json, String &body, size_t maxLen = 64 * 1024);
+
 String urlEncode(const String &s);
 }  // namespace net

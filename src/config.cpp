@@ -43,6 +43,9 @@ void configLoad() {
   cfg.favName = prefs.getString("favn", "");
   cfg.events = prefs.getString("ev", "");
   cfg.shifts = prefs.getString("sh", "");
+  cfg.ovEnabled = prefs.getBool("ov", false);
+  cfg.ovInterval = prefs.getUChar("ovi", 10);
+  cfg.ovConn = prefs.getString("ovc", "");
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
   prefs.end();
@@ -50,6 +53,7 @@ void configLoad() {
   if (cfg.fuel > FUEL_DIESEL || !(cfg.fuelMask & (1 << cfg.fuel))) cfg.fuel = firstFuel();
   if (cfg.radiusKm < 1 || cfg.radiusKm > 25) cfg.radiusKm = 5;
   if (cfg.intervalMin < 15) cfg.intervalMin = 30;
+  if (cfg.ovInterval < 5 || cfg.ovInterval > 60) cfg.ovInterval = 10;
   if (cfg.apPass.length() < 8) cfg.apPass = DEFAULT_AP_PASS;
   if (!cfg.apSsid.length()) cfg.apSsid = DEFAULT_AP_SSID;
 }
@@ -86,6 +90,9 @@ void configSave() {
   prefs.putString("favn", cfg.favName);
   prefs.putString("ev", cfg.events);
   prefs.putString("sh", cfg.shifts);
+  prefs.putBool("ov", cfg.ovEnabled);
+  prefs.putUChar("ovi", cfg.ovInterval);
+  prefs.putString("ovc", cfg.ovConn);
   prefs.putShort("doff", cfg.deviceOffset);
   prefs.putString("lastver", cfg.lastVersion);
   prefs.end();

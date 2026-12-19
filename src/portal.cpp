@@ -37,7 +37,26 @@ static String adminToken;
 
 enum Job { JOB_NONE, JOB_APPLY, JOB_FINISH, JOB_OTA, JOB_RESTART, JOB_GIFT };
 static volatile Job job = JOB_NONE;
-static bool jobNeedGeo = false, jobNeedConnect = false;
+static bool jobNeedGeo = false, jobNeedConnect = false, jobNeedTransit = false;
+static String ovQuery[transit::MAX_CONN][2];  // Bus und Bahn: eingegebene Start-/Ziel-Haltestellen
+
+// Kurzbeschreibung der gelernten Linien, z. B. "Bus 62 Richtung Johannstadt"
+static String transitLines(const transit::Conn &c) {
+  static const char *kindName[] = {"Bus", "Zug", "Straßenbahn"};
+  String s;
+  for (int i = 0; i < c.nPairs; i++) {
+    const transit::Pair &p = c.pairs[i];
+    bool dupLine = false;
+    for (int j = 0; j < i; j++)
+      if (!strcmp(c.pairs[j].line, p.line)) dupLine = true;
+    if (dupLine) continue;
+    if (s.length()) s += ", ";
+    // S-Bahnen heißen schon "S1", "S2" …, sonst die Art davor ("Bus 65")
+    if (p.kind < 3 && p.line[0] != 'S') s += String(kindName[p.kind]) + " ";
+    s += String(p.line) + " Richtung " + p.dir;
+  }
+  return s;
+}
 static ota::Manifest manifest;
 
 // Status für die Webseite; geschützt, weil Server- und Haupt-Task darauf zugreifen
@@ -130,6 +149,20 @@ static void handleConfig() {
   d["tank"] = cfg.tankLiters;
   d["fav"] = cfg.favId;
   d["favName"] = cfg.favName;
+  d["ov"] = cfg.ovEnabled;
+  d["ovi"] = cfg.ovInterval;
+  {
+    static transit::Conn conns[transit::MAX_CONN];
+    int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
+    JsonArray a = d["ovConn"].to<JsonArray>();
+    for (int c = 0; c < nc; c++) {
+      JsonObject o = a.add<JsonObject>();
+      o["from"] = conns[c].fromName;
+      o["to"] = conns[c].toName;
+      o["lines"] = transitLines(conns[c]);
+    }
+    d["ovStatus"] = store.ovError ? "Der letzte Abruf der Abfahrten ist fehlgeschlagen." : "";
+  }
   {
     const OnoCache &o = store.ono;
     auto eur = [](float p) {
@@ -234,6 +267,31 @@ static void handleSave() {
     repo.trim();
     if (repo.length() && repo.indexOf('/') <= 0) return sendErr("GitHub-Repo bitte als benutzer/repo angeben.");
     cfg.repo = repo;
+    // Bus und Bahn
+    cfg.ovEnabled = server.arg("ov") == "1";
+    int ovi = server.arg("ovi").toInt();
+    cfg.ovInterval = (ovi == 5 || ovi == 15 || ovi == 20 || ovi == 30) ? ovi : 10;
+    {
+      static transit::Conn conns[transit::MAX_CONN];
+      int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
+      int filled = 0;
+      jobNeedTransit = false;
+      for (int c = 0; c < transit::MAX_CONN; c++) {
+        String f = server.arg("ov" + String(c + 1) + "f"), t = server.arg("ov" + String(c + 1) + "t");
+        f.trim();
+        t.trim();
+        if (f.length() != 0 && t.length() == 0) return sendErr("Bus & Bahn: Bitte zu „" + f + "“ auch ein Ziel eintragen.");
+        if (t.length() != 0 && f.length() == 0) return sendErr("Bus & Bahn: Bitte zu „" + t + "“ auch einen Start eintragen.");
+        ovQuery[c][0] = f;
+        ovQuery[c][1] = t;
+        if (f.length()) filled++;
+        // neu suchen, wenn sich etwas geändert hat oder noch keine Linie gelernt ist
+        bool same = c < nc && f.equalsIgnoreCase(conns[c].fromName) && t.equalsIgnoreCase(conns[c].toName) &&
+                    conns[c].nPairs > 0;
+        if (!same && (f.length() || c < nc)) jobNeedTransit = true;
+      }
+      if (cfg.ovEnabled && !filled) return sendErr("Bus & Bahn: Bitte mindestens eine Verbindung eintragen.");
+    }
     String adm = server.arg("adm");
     if (!cfg.adminHash.length() && adm.length()) {
       if (adm.length() < 6) return sendErr("Das Admin-Passwort braucht mindestens 6 Zeichen.");
@@ -653,6 +711,48 @@ static void doApply() {
     setStatus("busy", "Lade Vergleichspreis aus Tschechien …");
     app::maybeFetchOno(time(nullptr), true);
     storeSave();
+  }
+  if (jobNeedTransit) {
+    // Haltestellen suchen und die direkten Linien lernen
+    jobNeedTransit = false;
+    static transit::Conn conns[transit::MAX_CONN];
+    static char buf[1400];
+    buf[0] = 0;
+    String info;
+    for (int c = 0; c < transit::MAX_CONN; c++) {
+      if (!ovQuery[c][0].length()) continue;
+      setStatus("busy", "Suche die Haltestellen „" + ovQuery[c][0] + "“ und „" + ovQuery[c][1] + "“ …");
+      transit::Conn &cn = conns[c];
+      memset(&cn, 0, sizeof cn);
+      svc::StopResult a, b;
+      svc::vvoFindStop(ovQuery[c][0], a);
+      if (a.ok) svc::vvoFindStop(ovQuery[c][1], b);
+      if (!a.ok || !b.ok) {
+        setStatus("fail", "Bus & Bahn: " + (a.ok ? b.error : a.error) + " Bitte den Namen prüfen.");
+        return;
+      }
+      strlcpy(cn.fromId, a.id.c_str(), sizeof cn.fromId);
+      strlcpy(cn.fromName, a.name.c_str(), sizeof cn.fromName);
+      strlcpy(cn.toId, b.id.c_str(), sizeof cn.toId);
+      strlcpy(cn.toName, b.name.c_str(), sizeof cn.toName);
+      transit::sanitize(cn.fromName);
+      transit::sanitize(cn.toName);
+      setStatus("busy", "Suche direkte Verbindungen von „" + a.name + "“ nach „" + b.name + "“ …");
+      String err;
+      if (!svc::vvoLearn(cn, err)) {
+        setStatus("fail", "Bus & Bahn: " + err);
+        return;
+      }
+      transit::appendConn(cn, buf, sizeof buf);
+      info += " " + String(cn.fromName) + " → " + cn.toName + ": " + transitLines(cn) + ".";
+    }
+    cfg.ovConn = buf;
+    configSave();
+    memset(store.ov, 0, sizeof store.ov);
+    store.ovLearnedAt = time(nullptr);
+    store.ovError = false;
+    storeSave();
+    if (info.length()) msg += " Bus & Bahn:" + info;
   }
   String display = geo.ok ? geo.display : "";
   if (mode == MODE_GIFT) {

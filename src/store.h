@@ -6,6 +6,7 @@
 
 #include "ui/insights.h"
 #include "ui/model.h"
+#include "ui/transit.h"
 
 static const int MAX_STATIONS = 13;  // je Sorte die 4 günstigsten + Lieblingstankstelle
 
@@ -63,6 +64,13 @@ struct OnoCache {
   char status[48];  // für das Portal, z. B. "Tank ONO: Preis nicht gefunden"
 };
 
+// Bus und Bahn: zuletzt abgerufene Abfahrten je Verbindung
+struct TransitCache {
+  int64_t fetched;  // UTC-Epoche des letzten erfolgreichen Abrufs, 0 = nie
+  uint8_t nDeps;
+  transit::Dep deps[transit::MAX_DEPS];
+};
+
 enum ErrorKind : uint8_t { ERR_NONE = 0, ERR_WIFI, ERR_API, ERR_KEY, ERR_NET };
 
 struct Store {
@@ -82,6 +90,11 @@ struct Store {
   int64_t nextWake;     // UTC-Epoche
   int8_t validated;     // OTA: Firmware hat sich schon als gültig markiert
   insights::PriceLearn learn;  // gelernte Tankzeiten und Tageswerte (bleibt im Geschenkmodus erhalten)
+  // Bus und Bahn
+  TransitCache ov[transit::MAX_CONN];
+  bool ovError;           // letzter Abruf fehlgeschlagen
+  int64_t ovLearnedAt;    // UTC-Epoche: wann die Linien/Richtungen zuletzt gelernt wurden
+  int64_t nextFuelAt;     // UTC-Epoche: nächste fällige Preisabfrage (die Anzeige wacht mit Bus/Bahn öfter auf)
 };
 
 extern Store store;

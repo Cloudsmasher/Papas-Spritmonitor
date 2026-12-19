@@ -6,6 +6,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 - Einrichtung über einen WLAN-Hotspot mit Captive Portal (QR-Code auf dem Display)
 - Updates per Webseite: von GitHub-Releases oder als Datei-Upload, mit Rollback
 - Zwei Ansichten (klassisch/modern), Tank-Tipp aus gelernten Tageszeiten, Ersparnis beim Volltanken, Lieblingstankstelle, Wochenvergleich, Glättewarnung, eigene Termine mit Countdown und Schichtplan (Tank-Tipp vor der Schicht, Wetter für Hin- und Heimweg)
+- Optional Bus & Bahn (Verkehrsverbund Oberelbe): nächste Abfahrten für bis zu zwei Verbindungen, häufiger aktualisiert als die Preise
 
 ## Bedienung
 
@@ -50,4 +51,4 @@ Vor dem Flashen das Gerät einschalten; schläft es, die grüne Taste drücken.
 
 - Schrift [Inter](https://rsms.me/inter/) – SIL Open Font License 1.1 (`tools/fonts/Inter-LICENSE.txt`)
 - [QR-Code-Generator](https://www.nayuki.io/page/qr-code-generator-library) von Project Nayuki – MIT
-- Preisdaten: Tankerkönig (MTS-K), CC BY 4.0 · Wetter: Open-Meteo.com, CC BY 4.0
+- Preisdaten: Tankerkönig (MTS-K), CC BY 4.0 · Wetter: Open-Meteo.com, CC BY 4.0 · Fahrplandaten: VVO

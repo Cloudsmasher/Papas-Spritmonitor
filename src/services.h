@@ -33,4 +33,16 @@ struct GeoResult {
 };
 void geocode(const String &query, GeoResult &r);
 
+// ---------------------------------------------------------------- Bus und Bahn (VVO)
+struct StopResult {
+  bool ok = false;
+  String id, name, error;
+};
+// Haltestelle suchen (bester Treffer)
+void vvoFindStop(const String &query, StopResult &r);
+// Linien mit Richtung und Bahnsteig lernen, die ohne Umstieg von c.fromId nach c.toId fahren
+bool vvoLearn(transit::Conn &c, String &error);
+// Nächste passende Abfahrten an der Start-Haltestelle
+bool vvoDepartures(const transit::Conn &c, TransitCache &out);
+
 }  // namespace svc

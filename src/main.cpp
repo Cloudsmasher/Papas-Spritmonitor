@@ -72,7 +72,7 @@ void setup() {
           hw::deepSleep(app::computeNextWake(now), hw::WAKE_KEY0 | hw::WAKE_KEY1 | hw::WAKE_KEY2);
         }
       }
-      app::runCycle();
+      app::runCycle(false, true);
     default:
       app::runCycle();
   }

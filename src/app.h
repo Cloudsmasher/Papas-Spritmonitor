@@ -7,7 +7,8 @@
 namespace app {
 // Normaler Zyklus: WLAN → Zeit → Preise/Wetter → Bild → Deep Sleep. Kehrt nicht zurück.
 // alreadyOnline: WLAN ist schon verbunden (z. B. direkt nach der Einrichtung).
-[[noreturn]] void runCycle(bool alreadyOnline = false);
+// timerWake: vom Timer geweckt (Preise dann nur, wenn sie laut Zeitplan fällig sind)
+[[noreturn]] void runCycle(bool alreadyOnline = false, bool timerWake = false);
 
 // Zeigt den Geschenkbildschirm und schläft, bis KEY0 gedrückt wird.
 [[noreturn]] void showGiftAndSleep();

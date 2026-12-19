@@ -412,6 +412,81 @@ static void tripLine(Canvas &c, const MainView &v, int k, int x0, int x1, int ba
   drawText(c, lf, x0, base, fit, BLACK);
 }
 
+// ---------------------------------------------------------------- Bus und Bahn
+
+// Bus von vorn, ca. 16×18 px, Mittelpunkt cx/cy
+static void busIcon(Canvas &c, int cx, int cy, Color col, Color bg) {
+  c.fillRoundRect(cx - 8, cy - 9, 16, 16, 3, col);
+  c.fillRect(cx - 6, cy - 6, 12, 6, bg);          // Frontscheibe
+  c.fillRect(cx - 5, cy + 2, 3, 2, bg);           // Scheinwerfer
+  c.fillRect(cx + 2, cy + 2, 3, 2, bg);
+  c.fillRect(cx - 7, cy + 7, 3, 3, col);          // Räder
+  c.fillRect(cx + 4, cy + 7, 3, 3, col);
+}
+
+// Zug von vorn, ca. 16×18 px
+static void trainIcon(Canvas &c, int cx, int cy, Color col, Color bg) {
+  c.fillRoundRect(cx - 8, cy - 9, 16, 15, 5, col);
+  c.fillRect(cx - 5, cy - 6, 10, 5, bg);          // Fenster
+  c.fillCircle(cx - 4, cy + 2, 1, bg);
+  c.fillCircle(cx + 4, cy + 2, 1, bg);
+  c.line(cx - 4, cy + 6, cx - 7, cy + 10, 1.6f, col);  // Gleisfüße
+  c.line(cx + 4, cy + 6, cx + 7, cy + 10, 1.6f, col);
+}
+
+static void fmtHM(int h, int m, char *out, int n) { snprintf(out, n, "%02d:%02d", h, m); }
+
+// Eine Verbindung: [Symbol][Linie] Start → Ziel ............ 14:46 +2   15:06
+// rf = Haltestellen, tf = Uhrzeit, sf = Verspätung/Linie
+static void transitLine(Canvas &c, const TransitView &t, int x0, int x1, int base, const Font &rf, const Font &tf,
+                        const Font &sf, int badgeH) {
+  int cy = base - capHeight(tf) / 2;
+  Color lc = t.kind == 1 ? GREEN : (t.kind == 2 ? RED : BLUE);
+  if (t.kind) trainIcon(c, x0 + 9, cy, BLACK, WHITE);
+  else busIcon(c, x0 + 9, cy, BLACK, WHITE);
+  int bw = textWidth(B13, t.line) + 12;
+  c.fillRoundRect(x0 + 24, cy - badgeH / 2, bw, badgeH, 5, lc);
+  drawText(c, B13, x0 + 24 + bw / 2, cy + capHeight(B13) / 2, t.line, WHITE, CENTER);
+
+  // Abfahrten von rechts nach links
+  int xr = x1;
+  if (t.nDep == 0) {
+    const char *none = "keine Abfahrten";
+    drawText(c, sf, xr, base, none, BLACK, RIGHT);
+    xr -= textWidth(sf, none) + 16;
+  }
+  for (int k = t.nDep - 1; k >= 0; k--) {
+    const TransitDep &d = t.dep[k];
+    char tm[12], ex[16];
+    fmtHM(d.h, d.m, tm, sizeof tm);
+    ex[0] = 0;
+    if (d.cancelled) snprintf(ex, sizeof ex, " fällt aus");
+    else if (d.delay > 0) snprintf(ex, sizeof ex, " +%d", d.delay);
+    Run r[3];
+    int n = 0;
+    if (d.line[0]) {
+      static char lb[8];
+      snprintf(lb, sizeof lb, "%s ", d.line);
+      r[n++] = {&sf, lb, lc};
+    }
+    r[n++] = {&tf, tm, d.cancelled ? RED : BLACK};
+    if (ex[0]) r[n++] = {&sf, ex, RED};
+    int w = runsWidth(r, n);
+    drawRuns(c, xr - w, base, r, n);
+    xr -= w + 16;
+  }
+  // Start → Ziel (der Pfeil wird gezeichnet, die Schrift hat kein „→“)
+  char fitFrom[40], fitTo[40];
+  int rx = x0 + 24 + bw + 8, avail = xr + 6 - rx, aw = 20;
+  fitText(rf, t.to, avail / 2, fitTo, sizeof fitTo);
+  fitText(rf, t.from, avail - aw - textWidth(rf, fitTo), fitFrom, sizeof fitFrom);
+  int ax = drawText(c, rf, rx, base, fitFrom, BLACK) + 5;
+  int ay = base - capHeight(rf) / 2;
+  c.line(ax, ay, ax + 9, ay, 1.6f, BLACK);
+  c.fillTriangle(ax + 8, ay - 4, ax + 13, ay, ax + 8, ay + 4, BLACK);
+  drawText(c, rf, ax + aw - 5, base, fitTo, BLACK);
+}
+
 // "Volltanken (50 l): 1,90 € günstiger als Ø"
 static bool saveText(const MainView &v, char *out, int n) {
   if (v.tankLiters <= 0 || v.saveEur < 0.10f || v.nStations < 1 || v.nOpen < 2) return false;
@@ -606,15 +681,21 @@ static void leftColumn(Canvas &c, const MainView &v) {
   snprintf(buf, sizeof buf, " · %d km um %s", v.radiusKm, v.place);
   char fit[128];
   int wLabel = textWidth(B17, fuelLabel(v.fuel));
-  char openTxt[40];
+  char openTxt[40], pt[24];
   snprintf(openTxt, sizeof openTxt, "%d %s offen", v.nOpen, v.nOpen == 1 ? "Station" : "Stationen");
-  int wOpen = v.hasData ? textWidth(R13, openTxt) + 14 : 0;
+  if (v.priceInSub) snprintf(openTxt, sizeof openTxt, "%d offen", v.nOpen);
+  snprintf(pt, sizeof pt, "%02d:%02d", v.priceH, v.priceM);
+  // mit Bus und Bahn: "● 11 offen · Preise 14:37" (veraltete Preise rot)
+  Run rr[3] = {{&R13, openTxt, GREEN}, {&R13, "  ·  Preise ", BLACK}, {&B13, pt, v.priceStale ? RED : BLACK}};
+  int nr = v.priceInSub ? 3 : 1;
+  int wOpen = v.hasData ? runsWidth(rr, nr) + 14 : 0;
   fitText(R15, buf, LR - LX - wLabel - wOpen - 12, fit, sizeof fit);
   int x = drawText(c, B17, LX, 84, fuelLabel(v.fuel), BLACK);
   drawText(c, R15, x, 84, fit, BLACK);
   if (v.hasData) {
-    drawText(c, R13, LR, 83, openTxt, GREEN, RIGHT);
-    c.fillCircle(LR - textWidth(R13, openTxt) - 9, 78, 4, GREEN);
+    int w = runsWidth(rr, nr);
+    drawRuns(c, LR - w, 83, rr, nr);
+    c.fillCircle(LR - w - 9, 78, 4, GREEN);
   }
 
   if (!v.hasData || v.nStations == 0) {
@@ -631,12 +712,19 @@ static void leftColumn(Canvas &c, const MainView &v) {
   } else {
     char save[80];
     if (!saveText(v, save, sizeof save)) save[0] = 0;
-    int y = 98;
-    for (int i = 0; i < v.nStations; i++) {
+    int y = 98, n = v.nTransit ? (v.nStations < 3 ? v.nStations : 3) : v.nStations;
+    for (int i = 0; i < n; i++) {
       stationRow(c, y, v.st[i], i == 0, priceColor(v, i), save);
       y += i == 0 ? 78 : 60;
-      if (i > 0 && i < v.nStations - 1) c.hline(LX + 8, y - 1, LR - LX - 8, BLACK);
+      if (i > 0 && i < n - 1) c.hline(LX + 8, y - 1, LR - LX - 8, BLACK);
     }
+  }
+
+  // Bus und Bahn an Stelle von Platz 4 (y 298–354)
+  if (v.nTransit) {
+    c.hline(LX + 8, 297, LR - LX - 8, BLACK);
+    for (int k = 0; k < v.nTransit && k < 2; k++)
+      transitLine(c, v.tr[k], LX + 8, LR - 4, 320 + k * 26, R14, B17, B13, 20);
   }
 
   // Tschechien-Zeile (feste Position, die Liste rückt nicht nach)
@@ -795,10 +883,11 @@ static void rightColumn(Canvas &c, const MainView &v) {
 static void footer(Canvas &c, const MainView &v) {
   c.hline(0, 461, Canvas::W, BLACK);
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
-  drawText(c, R11, 14, 475,
-           v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com"
-                   : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com",
-           BLACK);
+  const char *src = v.nTransit ? (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com · Fahrplan: VVO"
+                                           : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com · Fahrplan: VVO")
+                               : (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com"
+                                          : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com");
+  drawText(c, R11, 14, 475, src, BLACK);
   bool low = v.batteryPct >= 0 && v.batteryPct < 15;
   const char *note = v.statusNote;
   if (low && !note[0]) note = "Akku fast leer – bitte laden";
@@ -1008,11 +1097,13 @@ static void fuelBar(Canvas &c, const MainView &v) {
   if (v.hasData) {
     char t[40];
     snprintf(t, sizeof t, "%d %s offen", v.nOpen, v.nOpen == 1 ? "Station" : "Stationen");
+    if (v.priceInSub) snprintf(t, sizeof t, "Preise %02d:%02d · %d offen", v.priceH, v.priceM, v.nOpen);
+    Color pc = v.priceInSub && v.priceStale ? RED : GREEN;
     int tw = textWidth(B14, t);
     int pw = tw + 44;
     pillL = R - 7 - pw;
-    c.fillRoundRect(pillL, y + 7, pw, 30, 15, GREEN);
-    checkBadge(c, pillL + 16, y + 22, 10, WHITE, GREEN);
+    c.fillRoundRect(pillL, y + 7, pw, 30, 15, pc);
+    checkBadge(c, pillL + 16, y + 22, 10, WHITE, pc);
     drawText(c, B14, pillL + 32, y + 27, t, WHITE);
   }
   // Umkreis und Ort, zweizeilig
@@ -1184,12 +1275,18 @@ static void leftColumn(Canvas &c, const MainView &v) {
     char save[80];
     if (!saveText(v, save, sizeof save)) save[0] = 0;
     gView = &v;
-    int y = 106;
-    for (int i = 0; i < v.nStations; i++) {
+    int y = 106, n = v.nTransit ? (v.nStations < 3 ? v.nStations : 3) : v.nStations;
+    for (int i = 0; i < n; i++) {
       stationRow(c, y, v.st[i], i == 0, priceColor(v, i), save);
       y += i == 0 ? 76 : 50;
-      if (i > 0 && i < v.nStations - 1) c.hline(L + 14, y - 2, R - L - 28, BLACK);
+      if (i > 0 && i < n - 1) c.hline(L + 14, y - 2, R - L - 28, BLACK);
     }
+  }
+  // Bus und Bahn an Stelle von Platz 4 (y 282–330)
+  if (v.nTransit) {
+    c.roundRect(L, 282, R - L, 48, 10, BLACK, 1);
+    for (int k = 0; k < v.nTransit && k < 2; k++)
+      transitLine(c, v.tr[k], L + 8, R - 10, 301 + k * 21, R13, B15, B12, 17);
   }
   if (v.hasCz) czRow(c, v);
   if (v.hasData) tipStrip(c, v);
@@ -1312,10 +1409,11 @@ static void infoTile(Canvas &c, const MainView &v, int y, int h) {
 static void footer(Canvas &c, const MainView &v) {
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
   const int base = 472;
-  drawText(c, R11, 12, base,
-           v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com"
-                   : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com",
-           BLACK);
+  const char *src = v.nTransit ? (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com · VVO"
+                                           : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com · VVO")
+                               : (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com"
+                                          : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com");
+  drawText(c, R11, 12, base, src, BLACK);
   bool low = v.batteryPct >= 0 && v.batteryPct < 15;
   const char *note = v.statusNote;
   if (low && !note[0]) note = "Akku fast leer – bitte laden";

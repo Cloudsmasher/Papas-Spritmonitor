@@ -333,4 +333,157 @@ void geocode(const String &query, GeoResult &r) {
   if (!r.ok) r.error = "Ort nicht gefunden";
 }
 
+// ---------------------------------------------------------------- Bus und Bahn (VVO)
+// Offene Schnittstelle des Verkehrsverbunds Oberelbe (webapi.vvo-online.de), ohne Anmeldung
+
+static const char *VVO = "https://webapi.vvo-online.de";
+
+void vvoFindStop(const String &query, StopResult &r) {
+  JsonDocument req;
+  req["query"] = query;
+  req["limit"] = 1;
+  req["stopsOnly"] = true;
+  String json, body;
+  serializeJson(req, json);
+  int code = net::httpsPostJson(String(VVO) + "/tr/pointfinder", json, body, 16 * 1024);
+  LOG.printf("[vvo] Haltestelle „%s“: HTTP %d\n", query.c_str(), code);
+  JsonDocument doc;
+  if (code != 200 || deserializeJson(doc, body)) {
+    r.error = "Die Haltestellensuche ist gerade nicht erreichbar.";
+    return;
+  }
+  const char *p = doc["Points"][0] | "";
+  // "33000028|||Hauptbahnhof|…" bzw. "33003370||Pirna|Bahnhof|…": ID, -, Ort, Name
+  String s = p;
+  int b0 = s.indexOf('|'), b1 = s.indexOf('|', b0 + 1), b2 = s.indexOf('|', b1 + 1), b3 = s.indexOf('|', b2 + 1);
+  if (b0 <= 0 || b3 < 0) {
+    r.error = "Haltestelle „" + query + "“ nicht gefunden.";
+    return;
+  }
+  r.id = s.substring(0, b0);
+  String city = s.substring(b1 + 1, b2), name = s.substring(b2 + 1, b3);
+  r.name = city.length() && city != "Dresden" ? city + " " + name : name;
+  r.ok = true;
+}
+
+bool vvoLearn(transit::Conn &c, String &error) {
+  JsonDocument req;
+  req["origin"] = c.fromId;
+  req["destination"] = c.toId;
+  req["isarrivaltime"] = false;
+  req["shorttermchanges"] = true;
+  req["mapdata"] = false;
+  String json, body;
+  serializeJson(req, json);
+  int code = net::httpsPostJson(String(VVO) + "/tr/trips", json, body, 256 * 1024);
+  LOG.printf("[vvo] Verbindungen %s → %s: HTTP %d, %u Bytes\n", c.fromId, c.toId, code, (unsigned)body.length());
+  if (code != 200) {
+    error = "Die Verbindungssuche ist gerade nicht erreichbar.";
+    return false;
+  }
+  JsonDocument filter;
+  JsonObject fr = filter["Routes"][0].to<JsonObject>();
+  fr["Interchanges"] = true;
+  JsonObject fp = fr["PartialRoutes"][0].to<JsonObject>();
+  fp["Mot"]["Type"] = true;
+  fp["Mot"]["Name"] = true;
+  fp["Mot"]["Direction"] = true;
+  fp["RegularStops"][0]["Platform"]["Name"] = true;
+  JsonDocument doc;
+  body.trim();
+  if (deserializeJson(doc, body, DeserializationOption::Filter(filter))) {
+    error = "Antwort der Verbindungssuche nicht lesbar.";
+    return false;
+  }
+  int n = 0;
+  transit::Pair pairs[transit::MAX_PAIRS];
+  for (JsonObjectConst r : doc["Routes"].as<JsonArrayConst>()) {
+    if ((r["Interchanges"] | 1) != 0) continue;
+    // genau ein Abschnitt mit einem Verkehrsmittel (Fußwege davor/danach sind egal)
+    JsonObjectConst leg;
+    int legs = 0;
+    for (JsonObjectConst p : r["PartialRoutes"].as<JsonArrayConst>()) {
+      const char *type = p["Mot"]["Type"] | "";
+      if (!type[0] || !strcmp(type, "Footpath") || !(p["Mot"]["Name"] | "")[0]) continue;
+      leg = p;
+      legs++;
+    }
+    if (legs != 1) continue;
+    transit::Pair pr;
+    memset(&pr, 0, sizeof pr);
+    snprintf(pr.line, sizeof pr.line, "%s", leg["Mot"]["Name"] | "");
+    snprintf(pr.dir, sizeof pr.dir, "%s", leg["Mot"]["Direction"] | "");
+    snprintf(pr.plat, sizeof pr.plat, "%s", leg["RegularStops"][0]["Platform"]["Name"] | "");
+    transit::sanitize(pr.line);
+    transit::sanitize(pr.dir);
+    transit::sanitize(pr.plat);
+    pr.kind = transit::kindOf(leg["Mot"]["Type"] | "");
+    bool dup = false;
+    for (int i = 0; i < n; i++)
+      if (!strcmp(pairs[i].line, pr.line) && !strcmp(pairs[i].dir, pr.dir)) dup = true;
+    if (!dup && n < transit::MAX_PAIRS) pairs[n++] = pr;
+  }
+  if (!n) {
+    error = String("Keine direkte Verbindung von „") + c.fromName + "“ nach „" + c.toName + "“ gefunden.";
+    return false;
+  }
+  c.nPairs = n;
+  memcpy(c.pairs, pairs, sizeof(transit::Pair) * n);
+  return true;
+}
+
+bool vvoDepartures(const transit::Conn &c, TransitCache &out) {
+  JsonDocument req;
+  req["stopid"] = c.fromId;
+  req["limit"] = 40;
+  req["shorttermchanges"] = true;
+  req["mentzonly"] = false;
+  // nur die Verkehrsmittel der gelernten Linien abfragen
+  JsonArray mot = req["mot"].to<JsonArray>();
+  bool k[3] = {false, false, false};
+  for (int i = 0; i < c.nPairs; i++)
+    if (c.pairs[i].kind < 3) k[c.pairs[i].kind] = true;
+  if (k[transit::KIND_BUS]) {
+    mot.add("CityBus");
+    mot.add("IntercityBus");
+  }
+  if (k[transit::KIND_TRAIN]) {
+    mot.add("SuburbanRailway");
+    mot.add("Train");
+  }
+  if (k[transit::KIND_TRAM]) mot.add("Tram");
+  String json, body;
+  serializeJson(req, json);
+  int code = net::httpsPostJson(String(VVO) + "/dm", json, body, 64 * 1024);
+  LOG.printf("[vvo] Abfahrten %s: HTTP %d, %u Bytes\n", c.fromId, code, (unsigned)body.length());
+  if (code != 200) return false;
+  JsonDocument filter;
+  JsonObject fd = filter["Departures"][0].to<JsonObject>();
+  for (const char *f : {"LineName", "Direction", "ScheduledTime", "RealTime", "State"}) fd[f] = true;
+  fd["Platform"]["Name"] = true;
+  JsonDocument doc;
+  if (deserializeJson(doc, body, DeserializationOption::Filter(filter))) return false;
+  if (!doc["Departures"].is<JsonArrayConst>()) return false;
+  out.nDeps = 0;
+  bool multi = transit::multiLine(c);
+  for (JsonObjectConst d : doc["Departures"].as<JsonArrayConst>()) {
+    if (out.nDeps >= transit::MAX_DEPS) break;
+    const char *line = d["LineName"] | "";
+    if (!transit::matches(c, line, d["Direction"] | "", d["Platform"]["Name"] | "")) continue;
+    int64_t sched, real;
+    if (!transit::parseDate(d["ScheduledTime"] | "", sched)) continue;
+    transit::Dep &o = out.deps[out.nDeps++];
+    memset(&o, 0, sizeof o);
+    o.sched = sched;
+    if (transit::parseDate(d["RealTime"] | "", real) && real > sched) o.delay = (int16_t)((real - sched + 30) / 60);
+    o.cancelled = !strcmp(d["State"] | "", "Cancelled");
+    if (multi) snprintf(o.line, sizeof o.line, "%s", line);
+  }
+  // nach Abfahrtszeit sortieren (die Tafel ist nach Echtzeit sortiert)
+  std::sort(out.deps, out.deps + out.nDeps, [](const transit::Dep &a, const transit::Dep &b) {
+    return a.sched + a.delay * 60 < b.sched + b.delay * 60;
+  });
+  return true;
+}
+
 }  // namespace svc

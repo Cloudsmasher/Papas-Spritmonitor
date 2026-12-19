@@ -9,6 +9,8 @@
 #include "../../src/ui/schedule.h"
 #include "../../src/ui/ono.h"
 #include "../../src/ui/insights.h"
+#include "../../src/ui/transit.h"
+#include "../../src/version.h"
 #include <stdlib.h>
 
 class PpmCanvas : public Canvas {
@@ -170,6 +172,50 @@ static void testShifts() {
   check(tripLevel(c) == 1 && !strcmp(t, "Regen 70 %"), "Fahrt: Regen bei +4 °");
 }
 
+static void testTransit() {
+  using namespace transit;
+  const char *cfgText =
+      "10000001|Postplatz|10000002|Albertplatz|62>Johannstadt>1>0\n"
+      "10000003|S-Bahnhof Dresden-Neustadt|10000004|Hauptbahnhof|S2>Dresden Flughafen>1>1;S1>Meißen S-Bf. Triebischtal>1>1\n";
+  Conn c[MAX_CONN];
+  int n = parseConns(cfgText, c, MAX_CONN);
+  check(n == 2 && c[0].nPairs == 1 && c[1].nPairs == 2 && !strcmp(c[1].pairs[1].dir, "Meißen S-Bf. Triebischtal") &&
+            c[1].pairs[1].kind == KIND_TRAIN,
+        "ÖPNV: Verbindungen einlesen");
+  char buf[512] = "";
+  appendConn(c[0], buf, sizeof buf);
+  appendConn(c[1], buf, sizeof buf);
+  check(!strcmp(buf, cfgText), "ÖPNV: Verbindungen speichern (gleicher Text)");
+  check(matches(c[0], "62", "Johannstadt", "1") && !matches(c[0], "62", "Dölzschen", "2") && !matches(c[0], "88", "Johannstadt", "1"),
+        "ÖPNV: Bus 62 nur Richtung Johannstadt");
+  check(matches(c[1], "S1", "Dresden Hbf", "1") && !matches(c[1], "S1", "Schöna Bahnhof", "2"),
+        "ÖPNV: S1 mit anderem Ziel über den Bahnsteig erkannt");
+  char b[8];
+  badge(c[0], b, sizeof b);
+  check(!strcmp(b, "62") && !multiLine(c[0]), "ÖPNV: Kennzeichen 62");
+  badge(c[1], b, sizeof b);
+  check(!strcmp(b, "S") && multiLine(c[1]), "ÖPNV: Kennzeichen S bei S1/S2");
+  int64_t e;
+  check(parseDate("/Date(1797678300000-0000)/", e) && e == 1797678300, "ÖPNV: Zeitangabe lesen");
+  check(kindOf("SuburbanRailway") == KIND_TRAIN && kindOf("CityBus") == KIND_BUS && kindOf("Tram") == KIND_TRAM &&
+            kindOf("RapidTransit") == KIND_TRAIN,
+        "ÖPNV: Verkehrsmittel");
+  Dep d[3] = {{1000, 0, false, ""}, {1600, 3, false, ""}, {2200, 0, true, ""}};
+  int idx[2];
+  int k = upcoming(d, 3, 1700, idx, 2);
+  check(k == 2 && idx[0] == 1 && idx[1] == 2, "ÖPNV: vergangene Abfahrt ausgeblendet, verspätete bleibt");
+  char nm[] = "A|B;C>D";
+  sanitize(nm);
+  check(!strcmp(nm, "A B C D"), "ÖPNV: Trennzeichen aus Namen entfernt");
+  {
+    char dn[32];
+    transit::displayName("S-Bahnhof Dresden-Neustadt", dn, sizeof dn);
+    bool a1 = !strcmp(dn, "Dresden-Neustadt");
+    transit::displayName("Albertplatz", dn, sizeof dn);
+    check(a1 && !strcmp(dn, "Albertplatz"), "ÖPNV: kurzer Haltestellenname");
+  }
+}
+
 static void testOno(const char *path) {
   // Ausschnitt im Aufbau der echten Seite (Abruf 10.12.2026)
   const char *snip =
@@ -209,6 +255,7 @@ int main(int argc, char **argv) {
   testOno(getenv("ONO_HTML"));
   testInsights();
   testShifts();
+  testTransit();
   static PpmCanvas c;
   char path[512];
 
@@ -304,7 +351,7 @@ int main(int argc, char **argv) {
 
   // Neue Funktionen: Glätte, Lieblingstankstelle, Termine, Ninos Geburtstag, Lernphase
   struct Shot { const char *name; MainView v; };
-  static Shot shots[8];
+  static Shot shots[16];
   int ns = 0;
   {
     MainView g = v;  // Glättewarnung, Schnee morgen, dazu "Jetzt tanken"
@@ -357,6 +404,30 @@ int main(int argc, char **argv) {
     g.tipKind = TIP_NOW; strcpy(g.tip, "Vor der Schicht tanken: jetzt günstig");
     shots[ns++] = {"schicht_glaette", g};
   }
+  {
+    MainView o = v;  // Bus und Bahn statt Platz 4 (Beispieldaten)
+    o.nTransit = 2;
+    o.priceInSub = true; o.priceH = 14; o.priceM = 12;  // Preise älter als die Anzeige
+    o.dataHour = 14; o.dataMin = 37;
+    TransitView &bus = o.tr[0];
+    bus.kind = 0; strcpy(bus.line, "62");
+    strcpy(bus.from, "Postplatz"); strcpy(bus.to, "Albertplatz");
+    bus.nDep = 2;
+    bus.dep[0] = {14, 46, 2, false, ""};
+    bus.dep[1] = {15, 6, 0, false, ""};
+    TransitView &zug = o.tr[1];
+    zug.kind = 1; strcpy(zug.line, "S");
+    transit::displayName("S-Bahnhof Dresden-Neustadt", zug.from, sizeof zug.from); strcpy(zug.to, "Hauptbahnhof");  // Namen wie vom VVO
+    zug.nDep = 2;
+    zug.dep[0] = {14, 49, 0, false, "S2"};
+    zug.dep[1] = {14, 54, 3, false, "S1"};
+    shots[ns++] = {"oepnv", o};
+    MainView x = o;  // Ausfall und längere Verspätung
+    x.tr[0].dep[0].cancelled = true; x.tr[0].dep[0].delay = 0;
+    x.tr[1].dep[1].delay = 12;
+    strcpy(x.statusNote, "Bus/Bahn: keine aktuellen Abfahrten"); x.noteError = true;  // längste Fußzeile
+    shots[ns++] = {"oepnv_ausfall", x};
+  }
   for (int i = 0; i < ns; i++) {
     ui::renderMain(c, shots[i].v);
     snprintf(path, sizeof path, "%s/neu_%s_klassisch.ppm", out, shots[i].name);
@@ -383,7 +454,7 @@ int main(int argc, char **argv) {
   strcpy(s.password, "tanken2026");
   strcpy(s.title, "Einrichtung");
   strcpy(s.reason, "Das Display ist noch nicht eingerichtet.");
-  strcpy(s.version, "1.0.0");
+  strcpy(s.version, FW_VERSION);
   ui::renderSetup(c, s);
   snprintf(path, sizeof path, "%s/setup.ppm", out);
   c.save(path);
@@ -403,7 +474,7 @@ int main(int argc, char **argv) {
   memset(&m, 0, sizeof m);
   strcpy(m.ip, "192.168.178.57");
   strcpy(m.mdns, "spritmonitor.local");
-  strcpy(m.version, "1.0.0");
+  strcpy(m.version, FW_VERSION);
   m.minutes = 15;
   ui::renderMaintenance(c, m);
   snprintf(path, sizeof path, "%s/wartung.ppm", out);

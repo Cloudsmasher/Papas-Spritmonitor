@@ -29,6 +29,9 @@ struct Settings {
   String favId, favName;    // Lieblingstankstelle (Tankerkönig-ID), leer = keine
   String events;            // eigene Termine, Format siehe insights::parseEvents
   String shifts;            // Schichtplan, Format siehe insights::parseShifts
+  bool ovEnabled = false;   // Bus und Bahn anzeigen (ersetzt Platz 4)
+  uint8_t ovInterval = 10;  // Abfahrten aktualisieren alle … Minuten
+  String ovConn;            // Verbindungen, Format siehe transit::parseConns
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"

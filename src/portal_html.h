@@ -85,10 +85,10 @@ footer b{color:#1e8c3c}
   <label><input type="checkbox" id="cz">Tschechien-Vergleich (Tank ONO) anzeigen</label>
   <div class="hint" id="cz_h"></div>
   <label><input type="checkbox" id="ov" onchange="ovShow()">Bus &amp; Bahn anzeigen</label>
-  <div id="ovbox" class="hide">
   <div class="hint">Zeigt die nächsten zwei Abfahrten je Verbindung, dafür eine Tankstelle weniger. Nur für den Verkehrsverbund Oberelbe (Dresden und Umgebung).</div>
   <label for="ovi">Abfahrten aktualisieren alle</label><select id="ovi"><option value="5">5 Minuten</option><option value="10">10 Minuten</option><option value="15">15 Minuten</option><option value="20">20 Minuten</option><option value="30">30 Minuten</option></select>
-  <div class="hint">Die Preise kommen weiter im oben eingestellten Abstand. Jede Aktualisierung kostet Akku (das Bild baut sich jedes Mal ca. 30 Sekunden neu auf). In der Nachtpause ruht auch Bus &amp; Bahn.</div>
+  <div class="hint">Gilt nur, wenn Bus &amp; Bahn eingeschaltet ist. Die Preise kommen weiter im oben eingestellten Abstand. Jede Aktualisierung kostet Akku (das Bild baut sich jedes Mal ca. 30 Sekunden neu auf). In der Nachtpause ruht auch Bus &amp; Bahn.</div>
+  <div id="ovbox" class="hide">
   <label>Verbindung 1</label>
   <div class="row"><div><input id="ov1f" placeholder="Start, z. B. Postplatz"></div><div><input id="ov1t" placeholder="Ziel, z. B. Hauptbahnhof"></div></div>
   <div class="hint" id="ov1_h"></div>

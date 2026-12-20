@@ -270,7 +270,8 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   // Seite „Regenradar“: Kopfleiste zeigt die Uhrzeit der Anzeige
   if (radarPageShown()) {
     v.radarPage = true;
-    v.radar = radarView;  // nullptr (kein Speicher) zeigt die Fehlerseite
+    v.radar = radarView;  // nullptr zeigt die Fehlerseite
+    if (!radarView) v.radarWhy = wifiOk ? "kein Speicher" : "keine WLAN-Verbindung";
     v.hasData = true;
     v.dataHour = lt.tm_hour;
     v.dataMin = lt.tm_min;

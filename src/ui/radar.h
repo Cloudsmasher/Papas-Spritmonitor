@@ -63,6 +63,7 @@ extern const Base MAP;
 
 struct View {
   bool error;
+  char errorText[64];  // Grund für die Fehlerseite (klein angezeigt)
   int nMaps;
   Map map[MAX_MAPS];
   int nSeries;  // Werte am Standort ab der letzten Messung

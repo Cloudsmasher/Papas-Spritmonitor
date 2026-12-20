@@ -147,6 +147,7 @@ struct MainView {
   // Seite „Regenradar“ (Daten liegen außerhalb, weil sie groß sind)
   bool radarPage;
   const radar::View *radar;
+  const char *radarWhy;  // Grund, wenn keine Radardaten da sind (radar == nullptr)
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;
 

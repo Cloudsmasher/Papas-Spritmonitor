@@ -12,9 +12,9 @@
 
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
-#include <miniz.h>
 #include "ui/calendar.h"
 #include "ui/ono.h"
+#include "ui/radar_inflate.h"
 
 namespace svc {
 
@@ -662,10 +662,9 @@ bool tvChannelList(String &out) {
 }
 
 // ---------------------------------------------------------------- Regenradar
+static void *radarTinfl = nullptr;  // Dekompressor (ca. 11 KB) im PSRAM, nicht auf dem Stack
 static bool radarInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {
-  // miniz im ROM des ESP32-S3; die Daten von Bright Sky sind ein zlib-Strom
-  size_t n = tinfl_decompress_mem_to_mem(out, outLen, in, inLen, TINFL_FLAG_PARSE_ZLIB_HEADER);
-  return n == outLen;
+  return radar::tinflInflate(radarTinfl, in, inLen, out, outLen);
 }
 
 bool radarLoad(int64_t now, bool snow, radar::View &v) {
@@ -677,10 +676,12 @@ bool radarLoad(int64_t now, bool snow, radar::View &v) {
   if (!json) json = (char *)ps_malloc(JSON_CAP);
   if (!pool) pool = (uint16_t *)ps_malloc(sizeof(uint16_t) * radar::MAX_FRAMES * radar::MAXC * radar::MAXC);
   if (!tmp) tmp = (uint8_t *)ps_malloc(radar::TMP_BYTES);
+  if (!radarTinfl) radarTinfl = ps_malloc(radar::tinflMemSize());
   memset(&v, 0, sizeof v);
   v.error = true;
-  if (!json || !pool || !tmp) {
+  if (!json || !pool || !tmp || !radarTinfl) {
     LOG.println("[radar] kein Speicher");
+    snprintf(v.errorText, sizeof v.errorText, "kein Speicher");
     return false;
   }
   char from[40], to[40], url[320];
@@ -693,16 +694,28 @@ bool radarLoad(int64_t now, bool snow, radar::View &v) {
   uint32_t t0 = millis();
   int code = net::httpsGetBuf(url, json, JSON_CAP, len);
   LOG.printf("[radar] HTTP %d, %u Bytes, %lu ms\n", code, (unsigned)len, (unsigned long)(millis() - t0));
-  if (code != 200) return false;
+  if (code != 200) {
+    if (code == -101) snprintf(v.errorText, sizeof v.errorText, "Antwort zu groß");
+    else if (code == -102) snprintf(v.errorText, sizeof v.errorText, "Verbindung abgebrochen (%u Bytes)", (unsigned)len);
+    else if (code < 0) snprintf(v.errorText, sizeof v.errorText, "keine Verbindung zum Server (%d)", code);
+    else snprintf(v.errorText, sizeof v.errorText, "Server antwortet mit HTTP %d", code);
+    return false;
+  }
   static radar::Raw raw;
   const char *err;
   if (!radar::parse(json, len, pool, tmp, radarInflate, raw, err)) {
     LOG.printf("[radar] Antwort unbrauchbar: %s\n", err);
+    snprintf(v.errorText, sizeof v.errorText, "Antwort unbrauchbar: %s (%u Bytes)", err, (unsigned)len);
     return false;
   }
   bool ok = radar::build(v, raw.t, raw.measured, raw.data, raw.nFrames, raw.size, raw.hx, raw.hy, snow);
   LOG.printf("[radar] %d Bilder, %d Karten: %s\n", raw.nFrames, v.nMaps, v.summary);
-  return ok && v.nMaps > 0;
+  if (!ok || v.nMaps == 0) {
+    v.error = true;
+    snprintf(v.errorText, sizeof v.errorText, "keine Messung in den Daten (%d Bilder)", raw.nFrames);
+    return false;
+  }
+  return true;
 }
 
 }  // namespace svc

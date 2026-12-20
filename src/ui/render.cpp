@@ -1149,6 +1149,9 @@ static void radarBody(Canvas &c, const MainView &v, int top, int bottom) {
     drawText(c, B20, Canvas::W / 2, cy - 6, "Das Regenradar ist gerade nicht abrufbar", BLACK, CENTER);
     drawText(c, R15, Canvas::W / 2, cy + 22, "Neuer Versuch beim nächsten Update oder mit der grünen Taste", BLACK,
              CENTER);
+    char why[96];
+    snprintf(why, sizeof why, "Grund: %s", r ? (r->errorText[0] ? r->errorText : "unbekannt") : (v.radarWhy ? v.radarWhy : "unbekannt"));
+    drawText(c, R12, Canvas::W / 2, cy + 50, why, BLACK, CENTER);
     return;
   }
   const int mapTop = y + 8;

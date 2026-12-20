@@ -36,6 +36,11 @@ bool rtcWrite(time_t utc);
 Canvas &canvas();
 void displayShow();
 
+// Watchdog für den normalen Ablauf: Hängt das Programm länger als timeoutS ohne wdtFeed(),
+// startet der Chip neu (Schutz gegen dauerhaft eingefrorenes Display, eingeführt in v1.2.2).
+void wdtStart(uint32_t timeoutS);
+void wdtFeed();
+
 // Deep Sleep. wakeAtUtc = 0 → nur Tasten wecken. keysMask: welche Tasten wecken.
 enum WakeKeys { WAKE_KEY0 = 1, WAKE_KEY1 = 2, WAKE_KEY2 = 4 };
 [[noreturn]] void deepSleep(time_t wakeAtUtc, int keys);

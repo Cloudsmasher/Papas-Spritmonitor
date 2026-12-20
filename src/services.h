@@ -57,6 +57,7 @@ bool tvChannelList(String &json);
 // ---------------------------------------------------------------- Regenradar (DWD über Bright Sky)
 // Radar am festen Standort laden (20 min zurück bis 2 h voraus) und die Ansicht bauen.
 // snow: „Schnee“ statt „Regen“ im Satz. false = Abruf fehlgeschlagen (v.error ist gesetzt).
-bool radarLoad(int64_t now, bool snow, radar::View &v);
+// stage: wird vor jedem Schritt aufgerufen (1 = Laden, 2 = Entpacken/Auswerten, 3 = Aufbereiten), darf nullptr sein
+bool radarLoad(int64_t now, bool snow, radar::View &v, void (*stage)(uint8_t) = nullptr);
 
 }  // namespace svc

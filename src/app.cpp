@@ -227,12 +227,74 @@ static void buildTv(TvView &t, time_t now) {
 // Ansicht im PSRAM (ca. 90 KB), nur geladen, wenn die Radar-Seite angezeigt wird
 static radar::View *radarView = nullptr;
 
+// Selbstheilung (v1.2.2): Vor jedem Schritt des Radarabrufs steht der Schritt im NVS
+// (Namespace "rdx", Schlüssel "st"), nach dem Zeichnen wieder 0. Steht beim nächsten Start
+// noch ein Schritt dort, ist der letzte Versuch hängen geblieben oder abgestürzt: dann zurück
+// zur Spritseite und das Radar für 6 Stunden aussetzen.
+static const int RADAR_SKIP_S = 6 * 3600;
+static uint8_t radarFailStage = 0;  // Schritt, an dem der letzte Versuch hing (0 = keiner)
+static int64_t radarSkipUntil = 0;
+static char radarWhyBuf[80];
+
+static const char *radarStageName(uint8_t st) {
+  switch (st) {
+    case 1: return "beim Laden";
+    case 2: return "beim Entpacken";
+    case 3: return "beim Aufbereiten";
+    case 4: return "beim Zeichnen";
+    default: return "";
+  }
+}
+
+static void radarStage(uint8_t st) {
+  Preferences p;
+  p.begin("rdx", false);
+  p.putUChar("st", st);
+  p.end();
+  LOG.printf("[radar] Schritt %u\n", st);
+}
+
+// Beim Start: hängengebliebenen Versuch erkennen und Aussetzen laden
+static void radarCheckHealth(time_t now) {
+  Preferences p;
+  p.begin("rdx", false);
+  uint8_t st = p.getUChar("st", 0);
+  radarSkipUntil = p.getLong64("skip", 0);
+  radarFailStage = p.getUChar("fs", 0);
+  if (st) {
+    radarFailStage = st;
+    radarSkipUntil = (int64_t)now + RADAR_SKIP_S;
+    p.putUChar("st", 0);
+    p.putUChar("fs", st);
+    p.putLong64("skip", radarSkipUntil);
+    LOG.printf("[radar] letzter Versuch hing %s – Radar 6 h ausgesetzt\n", radarStageName(st));
+    if (cfg.page == PAGE_RADAR) {
+      cfg.page = 0;  // zurück zur Spritseite
+      configSave();
+    }
+  }
+  p.end();
+  // Uhr zurückgestellt oder Aussetzen abgelaufen
+  if (radarSkipUntil && ((int64_t)now >= radarSkipUntil || radarSkipUntil - (int64_t)now > RADAR_SKIP_S))
+    radarSkipUntil = 0;
+}
+
+static bool radarSkipped(time_t now) { return radarSkipUntil && (int64_t)now < radarSkipUntil; }
+
 static void fetchRadar(time_t now) {
+  if (radarSkipped(now)) {
+    struct tm lt;
+    time_t u = (time_t)radarSkipUntil;
+    localtime_r(&u, &lt);
+    snprintf(radarWhyBuf, sizeof radarWhyBuf, "ausgesetzt bis %02d:%02d (hing zuletzt %s)", lt.tm_hour, lt.tm_min,
+             radarStageName(radarFailStage));
+    return;
+  }
   if (!radarView) radarView = (radar::View *)ps_malloc(sizeof(radar::View));
   if (!radarView) return;
   // Schnee statt Regen, wenn es laut aktuellem Wetter höchstens 1 °C hat
   bool snow = store.wx.fetched && now - store.wx.fetched < 3 * 3600 && store.wx.tempNow <= 1.0f;
-  svc::radarLoad(now, snow, *radarView);
+  svc::radarLoad(now, snow, *radarView, radarStage);
 }
 
 static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, const String &ip) {
@@ -270,8 +332,9 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   // Seite „Regenradar“: Kopfleiste zeigt die Uhrzeit der Anzeige
   if (radarPageShown()) {
     v.radarPage = true;
-    v.radar = radarView;  // nullptr zeigt die Fehlerseite
-    if (!radarView) v.radarWhy = wifiOk ? "kein Speicher" : "keine WLAN-Verbindung";
+    v.radar = radarSkipped(now) ? nullptr : radarView;  // nullptr zeigt die Fehlerseite
+    if (!v.radar)
+      v.radarWhy = radarSkipped(now) ? radarWhyBuf : wifiOk ? "kein Speicher" : "keine WLAN-Verbindung";
     v.hasData = true;
     v.dataHour = lt.tm_hour;
     v.dataMin = lt.tm_min;
@@ -331,6 +394,9 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     snprintf(v.statusNote, sizeof v.statusNote, "Aktualisiert auf v%s", FW_VERSION);
   } else if (v.nTransit && store.ovError && wifiOk) {
     snprintf(v.statusNote, sizeof v.statusNote, "Bus/Bahn: keine aktuellen Abfahrten");
+    v.noteError = true;
+  } else if (!v.radarPage && radarSkipped(now) && cfg.radarEnabled) {
+    snprintf(v.statusNote, sizeof v.statusNote, "Regenradar ausgesetzt (hing %s)", radarStageName(radarFailStage));
     v.noteError = true;
   }
 
@@ -560,6 +626,8 @@ static void fetchTransit(time_t now, bool mayRelearn) {
 }
 
 void runCycle(bool alreadyOnline, bool timerWake) {
+  // Schutz gegen Einfrieren: hängt ein Schritt länger als 2 Minuten, startet der Chip neu
+  hw::wdtStart(120);
   bool online = alreadyOnline || net::connect(cfg.wifiSsid, cfg.wifiPass);
   if (online && cfg.deviceOffset < 0) {
     // esp_random() liefert erst mit aktivem WLAN echte Zufallswerte
@@ -568,6 +636,14 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   }
   bool timeOk = net::syncTime(online);
   time_t now = time(nullptr);
+  radarCheckHealth(now);
+  // Frisch installierte Firmware: erst die Spritseite zeigen und sich damit bestätigen.
+  // Sonst könnte ein Neustart durch den Watchdog auf eine ältere (womöglich hängende) Version zurückfallen.
+  if (ota::isPendingVerify() && cfg.page == PAGE_RADAR) {
+    LOG.println("[ota] neue Firmware noch unbestätigt – zuerst die Spritseite");
+    cfg.page = 0;
+    configSave();
+  }
   bool shown = false;
   bool dataOk = false;  // für Rollback-Schutz: hat der Abruf geklappt?
 
@@ -635,11 +711,15 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   }
   store.nextWake = next;
   static MainView v;
+  bool radarShown = radarPageShown();
+  if (radarShown) radarStage(4);
+  hw::wdtFeed();
   buildView(v, now, next, online, ip);
   if (cfg.layout == 1) ui::renderMainModern(hw::canvas(), v);
   else ui::renderMain(hw::canvas(), v);
   hw::displayShow();
   shown = true;
+  if (radarShown) radarStage(0);
 
   // Rollback-Schutz: nur bestätigen, wenn WLAN + Daten + Anzeige geklappt haben
   if (online && dataOk && shown) ota::markValidIfPending();

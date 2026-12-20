@@ -108,6 +108,7 @@ bool syncTime(bool online) {
 }
 
 int httpsGet(const String &url, String &body, size_t maxLen, bool asBrowser) {
+  hw::wdtFeed();
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;
@@ -132,6 +133,7 @@ int httpsGet(const String &url, String &body, size_t maxLen, bool asBrowser) {
 }
 
 int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len) {
+  hw::wdtFeed();
   len = 0;
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
@@ -164,9 +166,11 @@ int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len) {
   NetworkClient *s = http.getStreamPtr();
   uint32_t t0 = millis(), lastData = millis();
   while ((int)len < total) {
+    hw::wdtFeed();
+    if (millis() - t0 > 90000) break;  // Gesamtlimit, auch wenn read() hängen bleibt
     int avail = s->available();
     if (avail <= 0) {
-      if (!s->connected() || avail < 0 || millis() - lastData > 20000 || millis() - t0 > 90000) break;
+      if (!s->connected() || avail < 0 || millis() - lastData > 20000) break;
       delay(5);
       continue;
     }
@@ -174,6 +178,7 @@ int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len) {
     if ((size_t)avail < want) want = avail;
     int n = s->read((uint8_t *)buf + len, want);
     if (n <= 0) {
+      if (millis() - lastData > 20000) break;
       delay(5);
       continue;
     }
@@ -186,6 +191,7 @@ int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len) {
 }
 
 int httpsPostJson(const String &url, const String &json, String &body, size_t maxLen) {
+  hw::wdtFeed();
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();
   HTTPClient http;

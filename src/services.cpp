@@ -526,6 +526,7 @@ static void mgSetCookie(MgSession &s, const String &nameValue) {
 }
 
 static int mgPost(MgSession &s, const String &path, const String &json, String &body) {
+  hw::wdtFeed();
   s.http.setReuse(true);
   s.http.setTimeout(12000);
   s.http.setConnectTimeout(8000);
@@ -667,7 +668,7 @@ static bool radarInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t o
   return radar::tinflInflate(radarTinfl, in, inLen, out, outLen);
 }
 
-bool radarLoad(int64_t now, bool snow, radar::View &v) {
+bool radarLoad(int64_t now, bool snow, radar::View &v, void (*stage)(uint8_t)) {
   // Puffer einmal im PSRAM anlegen (Antwort bis 600 KB, Rohdaten ca. 650 KB)
   static char *json = nullptr;
   static uint16_t *pool = nullptr;
@@ -692,6 +693,7 @@ bool radarLoad(int64_t now, bool snow, radar::View &v) {
            radar::HOME_LAT, radar::HOME_LON, from, to);
   size_t len = 0;
   uint32_t t0 = millis();
+  if (stage) stage(1);
   int code = net::httpsGetBuf(url, json, JSON_CAP, len);
   LOG.printf("[radar] HTTP %d, %u Bytes, %lu ms\n", code, (unsigned)len, (unsigned long)(millis() - t0));
   if (code != 200) {
@@ -703,11 +705,15 @@ bool radarLoad(int64_t now, bool snow, radar::View &v) {
   }
   static radar::Raw raw;
   const char *err;
+  if (stage) stage(2);
+  hw::wdtFeed();
   if (!radar::parse(json, len, pool, tmp, radarInflate, raw, err)) {
     LOG.printf("[radar] Antwort unbrauchbar: %s\n", err);
     snprintf(v.errorText, sizeof v.errorText, "Antwort unbrauchbar: %s (%u Bytes)", err, (unsigned)len);
     return false;
   }
+  if (stage) stage(3);
+  hw::wdtFeed();
   bool ok = radar::build(v, raw.t, raw.measured, raw.data, raw.nFrames, raw.size, raw.hx, raw.hy, snow);
   LOG.printf("[radar] %d Bilder, %d Karten: %s\n", raw.nFrames, v.nMaps, v.summary);
   if (!ok || v.nMaps == 0) {

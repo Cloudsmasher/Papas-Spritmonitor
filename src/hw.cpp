@@ -3,6 +3,7 @@
 #include <Wire.h>
 #include <driver/rtc_io.h>
 #include <esp_sleep.h>
+#include <esp_task_wdt.h>
 #include <sys/time.h>
 
 #include "TFT_eSPI.h"
@@ -169,8 +170,34 @@ void displayShow() {
     epdStarted = true;
   }
   uint32_t t = millis();
+  wdtFeed();
   epaper.update();  // schaltet das Panel danach wieder ab
+  wdtFeed();
   LOG.printf("[epd] Bild übertragen in %lu ms\n", (unsigned long)(millis() - t));
+}
+
+// ------------------------------------------------------------ Watchdog
+
+static bool wdtOn = false;
+
+void wdtStart(uint32_t timeoutS) {
+  if (wdtOn) return;
+  esp_task_wdt_config_t c = {};
+  c.timeout_ms = timeoutS * 1000;
+  c.idle_core_mask = 1 << 0;  // wie bisher: Leerlauf von Kern 0 mit überwachen
+  c.trigger_panic = true;     // Neustart statt nur Meldung
+  esp_err_t e = esp_task_wdt_reconfigure(&c);
+  if (e != ESP_OK) e = esp_task_wdt_init(&c);
+  if (e == ESP_OK && esp_task_wdt_add(nullptr) == ESP_OK) {
+    wdtOn = true;
+    LOG.printf("[wdt] Watchdog %lu s aktiv\n", (unsigned long)timeoutS);
+  } else {
+    LOG.printf("[wdt] Watchdog nicht aktiv (%d)\n", (int)e);
+  }
+}
+
+void wdtFeed() {
+  if (wdtOn) esp_task_wdt_reset();
 }
 
 // ------------------------------------------------------------ Deep Sleep

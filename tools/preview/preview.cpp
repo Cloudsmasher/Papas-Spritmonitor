@@ -14,6 +14,7 @@
 #include "../../src/ui/transit.h"
 #include "../../src/ui/tv.h"
 #include "../../src/ui/radar.h"
+#include "../../src/ui/rescue_logic.h"
 #include <zlib.h>
 #include "../../src/version.h"
 #include <stdlib.h>
@@ -346,6 +347,31 @@ static void testRadar() {
   check(ok && raw.nFrames == 2 && raw.size == 10 && raw.measured[0] && !raw.measured[1] && raw.t[1] == 1797759600 &&
             raw.data[1][57] == 57 && fabsf(raw.hy - 5.25f) < 1e-4f, "Radar: Antwort auswerten");
   check(!radar::parse("{\"radar\": []}", 13, pool, tmp, zInflate, raw, err), "Radar: kaputte Antwort abgelehnt");
+
+  // Rettungsmodus: Abstürze in Folge
+  {
+    int n = 0;
+    bool ok = rescue::onBoot(false, n) == rescue::BOOT_NORMAL && n == 0;
+    ok = ok && rescue::onBoot(true, n) == rescue::BOOT_NORMAL && n == 1;
+    ok = ok && rescue::onBoot(true, n) == rescue::BOOT_SAFE && n == 2;
+    ok = ok && rescue::onBoot(false, n) == rescue::BOOT_SAFE && n == 2;  // normaler Neustart: Zähler bleibt
+    ok = ok && rescue::onBoot(true, n) == rescue::BOOT_SAFE && n == 3;
+    ok = ok && rescue::onBoot(true, n) == rescue::BOOT_ROLLBACK && n == 4;
+    check(ok, "Rettung: Abstürze zählen");
+    n = 100;
+    check(rescue::onBoot(true, n) == rescue::BOOT_ROLLBACK && n == 100, "Rettung: Zähler begrenzt");
+  }
+  check(rescue::keyHold(0) == rescue::KEY_NONE && rescue::keyHold(2999) == rescue::KEY_NONE &&
+            rescue::keyHold(3000) == rescue::KEY_MAINT && rescue::keyHold(9999) == rescue::KEY_MAINT &&
+            rescue::keyHold(10000) == rescue::KEY_ROLLBACK,
+        "Rettung: Tasten halten");
+  {
+    const int64_t now = 1798000000, D = rescue::SAFE_SECONDS;
+    check(rescue::safeActive(true, 0, now) && !rescue::safeActive(false, 0, now) &&
+              rescue::safeActive(false, now + 3600, now) && !rescue::safeActive(false, now - 1, now) &&
+              !rescue::safeActive(false, now + D + 7200, now),
+          "Rettung: abgesicherter Betrieb");
+  }
 }
 
 int main(int argc, char **argv) {

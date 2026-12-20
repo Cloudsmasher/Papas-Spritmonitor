@@ -9,6 +9,7 @@
 #include "hw.h"
 #include "net.h"
 #include "ota.h"
+#include "rescue.h"
 #include "services.h"
 #include "store.h"
 #include "ui/calendar.h"
@@ -169,7 +170,9 @@ static int tvCounts[tv::PER_PAGE];
 static bool tvLoaded = false;
 
 // angezeigte TV-Seite (1…), 0 = Spritpreise
-static int tvPageShown() { return (cfg.page && cfg.page <= tvPages()) ? cfg.page : 0; }
+static int tvPageShown() { return (cfg.page && cfg.page <= tvPages() && !rescue::safe()) ? cfg.page : 0; }
+// Bus & Bahn aktiv (im abgesicherten Betrieb aus)
+static bool ovActive() { return cfg.ovEnabled && !rescue::safe(); }
 
 // Programm der Sender auf der angezeigten TV-Seite laden (laufende Sendung kann Stunden vorher begonnen haben)
 static void fetchTv(time_t now) {
@@ -261,6 +264,18 @@ static void radarCheckHealth(time_t now) {
   uint8_t st = p.getUChar("st", 0);
   radarSkipUntil = p.getLong64("skip", 0);
   radarFailStage = p.getUChar("fs", 0);
+  // Neue Firmware: Aussetzen der alten Version aufheben (der Fehler ist womöglich behoben).
+  // Ein hängender Schritt der neuen Version wird weiterhin erkannt.
+  if (p.getString("v", "") != FW_VERSION) {
+    if (radarSkipUntil || radarFailStage) LOG.println("[radar] neue Firmware – Aussetzen aufgehoben");
+    st = 0;  // ein offener Schritt stammt von der alten Version
+    radarSkipUntil = 0;
+    radarFailStage = 0;
+    p.putUChar("st", 0);
+    p.putLong64("skip", 0);
+    p.putUChar("fs", 0);
+    p.putString("v", FW_VERSION);
+  }
   if (st) {
     radarFailStage = st;
     radarSkipUntil = (int64_t)now + RADAR_SKIP_S;
@@ -342,7 +357,7 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   }
 
   // Bus und Bahn: nächste Abfahrten aus dem Zwischenspeicher
-  if (cfg.ovEnabled && !v.tvPage && !v.radarPage) {
+  if (ovActive() && !v.tvPage && !v.radarPage) {
     static transit::Conn conns[transit::MAX_CONN];
     int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
     for (int c = 0; c < nc; c++) {
@@ -389,6 +404,17 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
 
   if (store.lastError != ERR_NONE && !v.tvPage && !v.radarPage) {  // Preisfehler gehören nicht auf TV/Radar
     snprintf(v.statusNote, sizeof v.statusNote, "%s", store.errorMsg);
+    v.noteError = true;
+  } else if (rescue::safe()) {
+    // nach Abstürzen: nur Spritseite (Radar, TV, Bus & Bahn ruhen)
+    time_t u = rescue::safeUntil();
+    if (u > now) {
+      struct tm ut;
+      localtime_r(&u, &ut);
+      snprintf(v.statusNote, sizeof v.statusNote, "Abgesicherter Betrieb bis %02d:%02d", ut.tm_hour, ut.tm_min);
+    } else {
+      snprintf(v.statusNote, sizeof v.statusNote, "Abgesicherter Betrieb");
+    }
     v.noteError = true;
   } else if (cfg.lastVersion.length() && cfg.lastVersion != FW_VERSION) {
     snprintf(v.statusNote, sizeof v.statusNote, "Aktualisiert auf v%s", FW_VERSION);
@@ -636,6 +662,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   }
   bool timeOk = net::syncTime(online);
   time_t now = time(nullptr);
+  rescue::update(now, timeOk);
   radarCheckHealth(now);
   // Frisch installierte Firmware: erst die Spritseite zeigen und sich damit bestätigen.
   // Sonst könnte ein Neustart durch den Watchdog auf eine ältere (womöglich hängende) Version zurückfallen.
@@ -683,7 +710,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     maybeFetchOno(now);
     if (tvPageShown()) fetchTv(now);
     else if (radarPageShown()) fetchRadar(now);
-    else if (cfg.ovEnabled) fetchTransit(now, fuelDue);
+    else if (ovActive()) fetchTransit(now, fuelDue);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
   } else {
@@ -702,7 +729,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
       // Regenradar veraltet schnell: alle 15 min (plus ein paar Sekunden Zufall), nicht in der Nachtpause
       time_t tw = now + radar::INTERVAL_MIN * 60 + (time_t)(rnd() % 40);
       if (tw < next && !sched::inNight(localEpoch(tw), schedParams())) next = tw;
-    } else if (cfg.ovEnabled && cfg.ovConn.length() && !tvPageShown()) {
+    } else if (ovActive() && cfg.ovConn.length() && !tvPageShown()) {
       // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
       // aber nicht in der Nachtpause
       time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);
@@ -720,6 +747,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   hw::displayShow();
   shown = true;
   if (radarShown) radarStage(0);
+  rescue::cycleOk();
 
   // Rollback-Schutz: nur bestätigen, wenn WLAN + Daten + Anzeige geklappt haben
   if (online && dataOk && shown) ota::markValidIfPending();

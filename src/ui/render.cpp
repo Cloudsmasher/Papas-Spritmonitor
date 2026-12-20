@@ -1004,8 +1004,10 @@ static bool boxFree(const LabelBox *b, int n, const LabelBox &k) {
 // Ein Name wird nur gezeichnet, wenn er nichts anderes überdeckt.
 static void radarLabels(Canvas &c, const radar::Base &b, int x, int y, int px, LabelBox *used, int nUsed) {
   const float s = (float)px / (2 * radar::RADIUS_KM);
-  int order[radar::MAX_LABELS], n = 0;
-  double key[radar::MAX_LABELS];
+  // statisch statt auf dem Stack (der Stack der Hauptschleife ist knapp, siehe radarMap)
+  static int order[radar::MAX_LABELS];
+  static double key[radar::MAX_LABELS];
+  int n = 0;
   for (int i = 0; i < b.nLabels; i++) {
     order[n] = i;
     key[n++] = radar::importance(b.label[i]);
@@ -1081,7 +1083,9 @@ static void radarMap(Canvas &c, const radar::View &r, const radar::Map &mp, int 
   int hx = x + px / 2, hy = y + px / 2;
   int dr = big ? 6 : 4;
   if (big) {
-    LabelBox used[2 * radar::MAX_LABELS + 8];
+    // statisch statt auf dem Stack: ca. 4 KB. Auf dem Stack sprengte das zusammen mit runCycle
+    // den Stack der Arduino-Hauptschleife (Absturz „beim Zeichnen“ in v1.2.1/v1.2.2)
+    static LabelBox used[2 * radar::MAX_LABELS + 8];
     int nu = 0;
     // freigehaltene Stellen: Uhrzeit, Nordpfeil, Maßstab, Standort
     used[nu++] = {x, y, x + 140, y + 34};

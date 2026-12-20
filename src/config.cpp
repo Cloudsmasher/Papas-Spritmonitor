@@ -3,6 +3,7 @@
 #include <Preferences.h>
 #include <SHA2Builder.h>
 
+#include "rescue.h"
 #include "ui/tv.h"
 #include "version.h"
 
@@ -134,7 +135,7 @@ int tvPages() {
   return tv::pages(tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS));
 }
 
-bool radarPageShown() { return cfg.radarEnabled && cfg.page == PAGE_RADAR; }
+bool radarPageShown() { return cfg.radarEnabled && cfg.page == PAGE_RADAR && !rescue::safe(); }
 
 void stepPage(int dir) {
   // Reihe: ausgewählte Sorten (E5, E10, Diesel), danach die TV-Seiten, dann das Regenradar

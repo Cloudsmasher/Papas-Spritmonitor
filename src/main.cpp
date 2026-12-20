@@ -9,10 +9,15 @@
 #include "hw.h"
 #include "net.h"
 #include "portal.h"
+#include "rescue.h"
 #include "store.h"
 #include "ui/calendar.h"
 #include "ui/schedule.h"
 #include "version.h"
+
+// Stack der Arduino-Hauptschleife: 16 statt 8 KB. Der ganze Ablauf läuft in setup() (danach Deep Sleep);
+// die Radarseite und TLS brauchen zusammen mehr als 8 KB (Absturz „beim Zeichnen“ in v1.2.1/v1.2.2).
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 static const char *reasonName(hw::WakeReason r) {
   switch (r) {
@@ -29,6 +34,8 @@ static const char *reasonName(hw::WakeReason r) {
 void setup() {
   LOG.begin(115200, SERIAL_8N1, 44, 43);
   hw::begin();
+  // Rettungsmodus zuerst, vor Display und WLAN (siehe rescue.h; nicht verschieben)
+  bool rescueMaint = rescue::early();
   hw::WakeReason why = hw::wakeReason();
   LOG.printf("\n[boot] Papas Spritmonitor v%s, Weckgrund: %s\n", FW_VERSION, reasonName(why));
 
@@ -42,6 +49,9 @@ void setup() {
       portal::run(portal::MODE_GIFT, nullptr);
     hw::deepSleep(0, hw::WAKE_KEY0);
   }
+
+  // Rettung per Tasten: direkt die Wartungsseite (Update), ohne Radar, TV usw.
+  if (rescueMaint && cfg.isConfigured()) portal::run(portal::MODE_MAINT, nullptr);
 
   if (!cfg.isConfigured()) {
     portal::run(portal::MODE_SETUP, cfg.wifiSsid.length() ? "Die Einrichtung ist noch nicht abgeschlossen."

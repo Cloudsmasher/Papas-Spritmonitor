@@ -3,6 +3,8 @@
 #pragma once
 #include <stdint.h>
 
+namespace radar { struct View; }
+
 enum Fuel : uint8_t { FUEL_E5 = 0, FUEL_E10 = 1, FUEL_DIESEL = 2 };
 const char *fuelLabel(Fuel f);  // "Super E5", "Super E10", "Diesel"
 
@@ -142,6 +144,9 @@ struct MainView {
   // Seite „Jetzt im TV“ statt der Spritpreise (Pfeiltasten)
   bool tvPage;
   TvView tv;
+  // Seite „Regenradar“ (Daten liegen außerhalb, weil sie groß sind)
+  bool radarPage;
+  const radar::View *radar;
   bool hasSun;
   int sunriseH, sunriseM, sunsetH, sunsetM;
 

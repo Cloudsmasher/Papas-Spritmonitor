@@ -19,5 +19,9 @@ int httpsGet(const String &url, String &body, size_t maxLen = 64 * 1024, bool as
 // HTTPS-POST mit JSON-Inhalt (für die VVO-Schnittstelle). Rückgabe wie httpsGet.
 int httpsPostJson(const String &url, const String &json, String &body, size_t maxLen = 64 * 1024);
 
+// HTTPS-GET in einen eigenen Puffer (für große Antworten im PSRAM). len = gelesene Bytes, buf wird mit 0 abgeschlossen.
+// Rückgabe wie httpsGet; -101 = Antwort größer als cap, -102 = Verbindung abgebrochen.
+int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len);
+
 String urlEncode(const String &s);
 }  // namespace net

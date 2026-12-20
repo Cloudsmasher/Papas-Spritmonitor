@@ -3,6 +3,7 @@
 #include <Arduino.h>
 
 #include "store.h"
+#include "ui/radar.h"
 #include "ui/tv.h"
 
 namespace svc {
@@ -52,5 +53,10 @@ bool vvoDepartures(const transit::Conn &c, TransitCache &out);
 int tvLoad(const tv::Channel *ch, int n, int64_t from, int64_t to, tv::Item (*items)[tv::MAX_ITEMS], int *counts);
 // Alle Sender als JSON-Liste [{"id":"373","name":"Das Erste","no":1},…] für das Portal
 bool tvChannelList(String &json);
+
+// ---------------------------------------------------------------- Regenradar (DWD über Bright Sky)
+// Radar am festen Standort laden (20 min zurück bis 2 h voraus) und die Ansicht bauen.
+// snow: „Schnee“ statt „Regen“ im Satz. false = Abruf fehlgeschlagen (v.error ist gesetzt).
+bool radarLoad(int64_t now, bool snow, radar::View &v);
 
 }  // namespace svc

@@ -53,10 +53,10 @@ void setup() {
       portal::run(portal::MODE_MAINT, nullptr);
     case hw::WAKE_KEY1_PRESS:
     case hw::WAKE_KEY2_PRESS:
-      // mittlere Taste = nächste Seite, linke Taste = vorherige (Sorten, danach „Jetzt im TV“)
+      // mittlere Taste = nächste Seite, linke Taste = vorherige (Sorten, „Jetzt im TV“, Regenradar)
       stepPage(why == hw::WAKE_KEY1_PRESS ? 1 : -1);
       configSave();
-      LOG.printf("[key] Seite: Sorte %d, TV-Seite %d\n", (int)cfg.fuel, (int)cfg.page);
+      LOG.printf("[key] Seite: Sorte %d, Seite %d (TV 1–2, Radar %d)\n", (int)cfg.fuel, (int)cfg.page, (int)PAGE_RADAR);
       app::runCycle();
     case hw::WAKE_TIMER:
       if (net::timeValid()) {

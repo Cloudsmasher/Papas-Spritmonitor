@@ -1,6 +1,8 @@
 // Rendert alle Bildschirme mit Beispieldaten als PPM-Bilder (am PC, ohne Display).
 // Bauen und starten: tools/preview/run.sh
 #include <math.h>
+#include <stdlib.h>
+#include <time.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -11,6 +13,8 @@
 #include "../../src/ui/insights.h"
 #include "../../src/ui/transit.h"
 #include "../../src/ui/tv.h"
+#include "../../src/ui/radar.h"
+#include <zlib.h>
 #include "../../src/version.h"
 #include <stdlib.h>
 
@@ -282,8 +286,72 @@ static void testOno(const char *path) {
   }
 }
 
+static bool zInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {
+  uLongf n = outLen;
+  return uncompress(out, &n, in, inLen) == Z_OK && n == outLen;
+}
+
+static void testRadar() {
+  int64_t e;
+  check(radar::parseIso("2026-12-20T09:35:00+00:00", e) && e == 1797759300, "Radar: ISO-Zeit UTC");
+  check(radar::parseIso("2026-12-20T10:35:00+01:00", e) && e == 1797759300, "Radar: ISO-Zeit mit Versatz");
+  char buf[48];
+  radar::fmtIso(1797759300, buf, sizeof buf);
+  check(!strcmp(buf, "2026-12-20T09:35:00%2B00:00"), "Radar: Anfragezeit");
+  check(radar::classify(0) == radar::DRY && radar::classify(1) == radar::TRACE && radar::classify(17) == radar::MODERATE &&
+            radar::classify(200) == radar::EXTREME, "Radar: Stufen");
+  // Projektion: Abstand Dresden – Bad Segeberg im Bright-Sky-Raster (247,45 / 321,15 Zellen)
+  double x1, y1, x2, y2;
+  radar::project(51.05, 13.74, x1, y1);
+  radar::project(53.9, 10.407, x2, y2);
+  check(fabs((x1 - x2) - 247.45) < 1.5 && fabs((y1 - y2) - 321.15) < 1.5, "Radar: Projektion");
+  uint8_t s1[25] = {0}, s2[25] = {0}, s3[25] = {0};
+  bool wet;
+  char out[80];
+  radar::summarize(s1, 25, 13, 40, false, out, sizeof out, wet);
+  check(!wet && !strcmp(out, "Bis 15:40 trocken"), "Radar: trocken");
+  s2[3] = s2[4] = radar::LIGHT;
+  radar::summarize(s2, 25, 13, 40, false, out, sizeof out, wet);
+  check(wet && !strcmp(out, "Regen ab ca. 13:55"), "Radar: Regen ab");
+  for (int i = 0; i < 6; i++) s3[i] = radar::MODERATE;
+  radar::summarize(s3, 25, 13, 40, true, out, sizeof out, wet);
+  check(wet && !strcmp(out, "Schnee hört gegen 14:10 auf"), "Radar: Schnee hört auf");
+  // Antwort im Format von Bright Sky (2 Bilder 10×10, eins gemessen)
+  static uint16_t pool[radar::MAX_FRAMES * radar::MAXC * radar::MAXC];
+  static uint8_t tmp[radar::TMP_BYTES];
+  uint16_t grid[100];
+  for (int i = 0; i < 100; i++) grid[i] = (uint16_t)i;
+  uint8_t z[400];
+  uLongf zn = sizeof z;
+  compress(z, &zn, (const uint8_t *)grid, sizeof grid);
+  static const char *B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char b64[600];
+  int bn = 0;
+  for (uLongf i = 0; i < zn; i += 3) {
+    uint32_t v = z[i] << 16 | (i + 1 < zn ? z[i + 1] << 8 : 0) | (i + 2 < zn ? z[i + 2] : 0);
+    b64[bn++] = B[v >> 18 & 63]; b64[bn++] = B[v >> 12 & 63];
+    b64[bn++] = i + 1 < zn ? B[v >> 6 & 63] : '='; b64[bn++] = i + 2 < zn ? B[v & 63] : '=';
+  }
+  b64[bn] = 0;
+  char json[2000];
+  snprintf(json, sizeof json,
+           "{\"radar\": [{\"timestamp\": \"2026-12-20T09:35:00+00:00\", \"source\": \"RADARCOMP::RV::2026-12-20T09:35:00+00:00\", "
+           "\"precipitation_5\": \"%s\"}, {\"timestamp\": \"2026-12-20T09:40:00+00:00\", \"source\": "
+           "\"RADARCOMP::RV::2026-12-20T09:35:00+00:00\", \"precipitation_5\": \"%s\"}], \"geometry\": {}, "
+           "\"bbox\": [100, 200, 109, 209], \"latlon_position\": {\"x\": 4.5, \"y\": 5.25}}",
+           b64, b64);
+  radar::Raw raw;
+  const char *err;
+  bool ok = radar::parse(json, strlen(json), pool, tmp, zInflate, raw, err);
+  check(ok && raw.nFrames == 2 && raw.size == 10 && raw.measured[0] && !raw.measured[1] && raw.t[1] == 1797759600 &&
+            raw.data[1][57] == 57 && fabsf(raw.hy - 5.25f) < 1e-4f, "Radar: Antwort auswerten");
+  check(!radar::parse("{\"radar\": []}", 13, pool, tmp, zInflate, raw, err), "Radar: kaputte Antwort abgelehnt");
+}
+
 int main(int argc, char **argv) {
   const char *out = argc > 1 ? argv[1] : ".";
+  setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);  // wie auf dem Gerät (Europe/Berlin)
+  tzset();
   testCalendar();
   testSchedule();
   testOno(getenv("ONO_HTML"));
@@ -291,6 +359,7 @@ int main(int argc, char **argv) {
   testShifts();
   testTransit();
   testTv();
+  testRadar();
   static PpmCanvas c;
   char path[512];
 
@@ -386,7 +455,7 @@ int main(int argc, char **argv) {
 
   // Neue Funktionen: Glätte, Lieblingstankstelle, Termine, Ninos Geburtstag, Lernphase
   struct Shot { const char *name; MainView v; };
-  static Shot shots[24];
+  static Shot shots[32];
   int ns = 0;
   {
     MainView g = v;  // Glättewarnung, Schnee morgen, dazu "Jetzt tanken"
@@ -497,6 +566,41 @@ int main(int argc, char **argv) {
     f.tv.error = true;
     f.tv.nRows = 0;
     shots[ns++] = {"tv_fehler", f};
+  }
+
+  // Regenradar aus echten Antworten (tools/preview/radar_sample.py), optional
+  static radar::View rv[4];
+  if (const char *rd = getenv("RADAR_FILES")) {
+    char list[1024];
+    snprintf(list, sizeof list, "%s", rd);
+    int k = 0;
+    static uint16_t pool[radar::MAX_FRAMES * radar::MAXC * radar::MAXC];
+    static uint8_t tmp[radar::TMP_BYTES];
+    for (char *tok = strtok(list, ","); tok && k < 4; tok = strtok(nullptr, ","), k++) {
+      FILE *f = fopen(tok, "rb");
+      if (!f) { printf("FEHLER Radar-Datei %s fehlt\n", tok); continue; }
+      static char json[1 << 20];
+      size_t len = fread(json, 1, sizeof json - 1, f);
+      fclose(f);
+      json[len] = 0;
+      radar::Raw raw;
+      const char *err;
+      if (!radar::parse(json, len, pool, tmp, zInflate, raw, err)) { printf("FEHLER Radar %s: %s\n", tok, err); continue; }
+      radar::build(rv[k], raw.t, raw.measured, raw.data, raw.nFrames, raw.size, raw.hx, raw.hy, false);
+      MainView r = v;
+      r.radarPage = true; r.radar = &rv[k];
+      r.dataHour = rv[k].sh; r.dataMin = rv[k].sm;
+      static char names[4][24];
+      snprintf(names[k], sizeof names[k], "radar%d", k + 1);
+      printf("Radar %d: %d Bilder, %s\n", k + 1, raw.nFrames, rv[k].summary);
+      shots[ns++] = {names[k], r};
+    }
+    MainView e = v;
+    e.radarPage = true;
+    static radar::View err;
+    err.error = true;
+    e.radar = &err;
+    shots[ns++] = {"radar_fehler", e};
   }
 
   for (int i = 0; i < ns; i++) {

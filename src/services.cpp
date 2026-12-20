@@ -12,6 +12,7 @@
 
 #include <HTTPClient.h>
 #include <NetworkClientSecure.h>
+#include <miniz.h>
 #include "ui/calendar.h"
 #include "ui/ono.h"
 
@@ -658,6 +659,50 @@ bool tvChannelList(String &out) {
   out = "";
   serializeJson(o, out);
   return true;
+}
+
+// ---------------------------------------------------------------- Regenradar
+static bool radarInflate(const uint8_t *in, size_t inLen, uint8_t *out, size_t outLen) {
+  // miniz im ROM des ESP32-S3; die Daten von Bright Sky sind ein zlib-Strom
+  size_t n = tinfl_decompress_mem_to_mem(out, outLen, in, inLen, TINFL_FLAG_PARSE_ZLIB_HEADER);
+  return n == outLen;
+}
+
+bool radarLoad(int64_t now, bool snow, radar::View &v) {
+  // Puffer einmal im PSRAM anlegen (Antwort bis 600 KB, Rohdaten ca. 650 KB)
+  static char *json = nullptr;
+  static uint16_t *pool = nullptr;
+  static uint8_t *tmp = nullptr;
+  const size_t JSON_CAP = 600 * 1024;
+  if (!json) json = (char *)ps_malloc(JSON_CAP);
+  if (!pool) pool = (uint16_t *)ps_malloc(sizeof(uint16_t) * radar::MAX_FRAMES * radar::MAXC * radar::MAXC);
+  if (!tmp) tmp = (uint8_t *)ps_malloc(radar::TMP_BYTES);
+  memset(&v, 0, sizeof v);
+  v.error = true;
+  if (!json || !pool || !tmp) {
+    LOG.println("[radar] kein Speicher");
+    return false;
+  }
+  char from[40], to[40], url[320];
+  radar::fmtIso(now - 20 * 60, from, sizeof from);
+  radar::fmtIso(now + 2 * 3600 + 10 * 60, to, sizeof to);
+  snprintf(url, sizeof url,
+           "https://api.brightsky.dev/radar?lat=%.5f&lon=%.5f&distance=50000&format=compressed&date=%s&last_date=%s",
+           radar::HOME_LAT, radar::HOME_LON, from, to);
+  size_t len = 0;
+  uint32_t t0 = millis();
+  int code = net::httpsGetBuf(url, json, JSON_CAP, len);
+  LOG.printf("[radar] HTTP %d, %u Bytes, %lu ms\n", code, (unsigned)len, (unsigned long)(millis() - t0));
+  if (code != 200) return false;
+  static radar::Raw raw;
+  const char *err;
+  if (!radar::parse(json, len, pool, tmp, radarInflate, raw, err)) {
+    LOG.printf("[radar] Antwort unbrauchbar: %s\n", err);
+    return false;
+  }
+  bool ok = radar::build(v, raw.t, raw.measured, raw.data, raw.nFrames, raw.size, raw.hx, raw.hy, snow);
+  LOG.printf("[radar] %d Bilder, %d Karten: %s\n", raw.nFrames, v.nMaps, v.summary);
+  return ok && v.nMaps > 0;
 }
 
 }  // namespace svc

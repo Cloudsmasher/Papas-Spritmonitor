@@ -34,7 +34,8 @@ struct Settings {
   String ovConn;            // Verbindungen, Format siehe transit::parseConns
   bool tvEnabled = true;    // Seite „Jetzt im TV“ (mit den Pfeiltasten erreichbar)
   String tvChannels;        // Sender, Format siehe tv::parseChannels
-  uint8_t page = 0;         // angezeigte Seite: 0 = Spritpreise, 1… = TV-Seite
+  bool radarEnabled = true; // Seite „Regenradar“ (fester Standort, mit den Pfeiltasten erreichbar)
+  uint8_t page = 0;         // angezeigte Seite: 0 = Spritpreise, 1… = TV-Seite, PAGE_RADAR = Regenradar
 
   int16_t deviceOffset = -1;  // -1 = noch nicht erzeugt
   String lastVersion;         // für "Aktualisiert auf vX.Y.Z"
@@ -56,6 +57,9 @@ Fuel firstFuel();
 Fuel stepFuel(Fuel f, int dir);
 // Pfeiltasten: durch alle Seiten blättern (ausgewählte Sorten, dann die TV-Seiten)
 void stepPage(int dir);
+static const uint8_t PAGE_RADAR = 9;
+// true, wenn gerade die Seite „Regenradar“ angezeigt wird
+bool radarPageShown();
 // Anzahl der TV-Seiten (0 = TV-Seite aus oder keine Sender)
 int tvPages();
 

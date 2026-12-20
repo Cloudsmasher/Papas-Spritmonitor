@@ -223,6 +223,18 @@ static void buildTv(TvView &t, time_t now) {
   }
 }
 
+// ---------------------------------------------------------------- Regenradar
+// Ansicht im PSRAM (ca. 90 KB), nur geladen, wenn die Radar-Seite angezeigt wird
+static radar::View *radarView = nullptr;
+
+static void fetchRadar(time_t now) {
+  if (!radarView) radarView = (radar::View *)ps_malloc(sizeof(radar::View));
+  if (!radarView) return;
+  // Schnee statt Regen, wenn es laut aktuellem Wetter höchstens 1 °C hat
+  bool snow = store.wx.fetched && now - store.wx.fetched < 3 * 3600 && store.wx.tempNow <= 1.0f;
+  svc::radarLoad(now, snow, *radarView);
+}
+
 static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, const String &ip) {
   memset(&v, 0, sizeof v);
   struct tm lt;
@@ -255,8 +267,18 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     v.stale = !wifiOk;
   }
 
+  // Seite „Regenradar“: Kopfleiste zeigt die Uhrzeit der Anzeige
+  if (radarPageShown()) {
+    v.radarPage = true;
+    v.radar = radarView;  // nullptr (kein Speicher) zeigt die Fehlerseite
+    v.hasData = true;
+    v.dataHour = lt.tm_hour;
+    v.dataMin = lt.tm_min;
+    v.stale = !wifiOk;
+  }
+
   // Bus und Bahn: nächste Abfahrten aus dem Zwischenspeicher
-  if (cfg.ovEnabled && !v.tvPage) {
+  if (cfg.ovEnabled && !v.tvPage && !v.radarPage) {
     static transit::Conn conns[transit::MAX_CONN];
     int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
     for (int c = 0; c < nc; c++) {
@@ -301,7 +323,7 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
   v.batteryPct = hw::batteryPercent(bv);
   LOG.printf("[bat] %.2f V = %d %%\n", bv, v.batteryPct);
 
-  if (store.lastError != ERR_NONE && !v.tvPage) {  // Preisfehler gehören nicht auf die TV-Seite
+  if (store.lastError != ERR_NONE && !v.tvPage && !v.radarPage) {  // Preisfehler gehören nicht auf TV/Radar
     snprintf(v.statusNote, sizeof v.statusNote, "%s", store.errorMsg);
     v.noteError = true;
   } else if (cfg.lastVersion.length() && cfg.lastVersion != FW_VERSION) {
@@ -583,6 +605,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     }
     maybeFetchOno(now);
     if (tvPageShown()) fetchTv(now);
+    else if (radarPageShown()) fetchRadar(now);
     else if (cfg.ovEnabled) fetchTransit(now, fuelDue);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
@@ -598,7 +621,11 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     // Zeitplan der Preise (mit Zufallsanteil) nur nach einer Abfrage neu würfeln
     if (fuelDue || !store.nextFuelAt || store.nextFuelAt <= now) store.nextFuelAt = computeNextWake(now);
     next = (time_t)store.nextFuelAt;
-    if (cfg.ovEnabled && cfg.ovConn.length() && !tvPageShown()) {
+    if (radarPageShown()) {
+      // Regenradar veraltet schnell: alle 15 min (plus ein paar Sekunden Zufall), nicht in der Nachtpause
+      time_t tw = now + radar::INTERVAL_MIN * 60 + (time_t)(rnd() % 40);
+      if (tw < next && !sched::inNight(localEpoch(tw), schedParams())) next = tw;
+    } else if (cfg.ovEnabled && cfg.ovConn.length() && !tvPageShown()) {
       // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
       // aber nicht in der Nachtpause
       time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);

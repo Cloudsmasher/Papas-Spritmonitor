@@ -151,6 +151,7 @@ static void handleConfig() {
   d["fav"] = cfg.favId;
   d["favName"] = cfg.favName;
   d["tv"] = cfg.tvEnabled;
+  d["rd"] = cfg.radarEnabled;
   {
     static tv::Channel ch[tv::MAX_CHANNELS];
     int n = tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS);
@@ -305,7 +306,10 @@ static void handleSave() {
       }
       cfg.tvChannels = out;
     }
-    if (!cfg.tvEnabled) cfg.page = 0;
+    if (!cfg.tvEnabled && cfg.page && cfg.page <= 2) cfg.page = 0;
+    // Regenradar (fester Standort)
+    cfg.radarEnabled = server.arg("rd") == "1";
+    if (!cfg.radarEnabled && cfg.page == PAGE_RADAR) cfg.page = 0;
 
     // Bus und Bahn
     cfg.ovEnabled = server.arg("ov") == "1";

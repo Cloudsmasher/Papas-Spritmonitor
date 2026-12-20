@@ -73,7 +73,7 @@ footer b{color:#1e8c3c}
   <label class="chk"><input type="checkbox" id="f0">Super E5</label>
   <label class="chk"><input type="checkbox" id="f1">Super E10</label>
   <label class="chk"><input type="checkbox" id="f2">Diesel</label>
-  <div class="hint">Mit den Pfeiltasten am Display blätterst du durch die ausgewählten Sorten (mittlere Taste = weiter, linke Taste = zurück), danach kommt die Seite „Jetzt im TV“, falls eingeschaltet. Super E5 wird immer zuerst angezeigt.</div>
+  <div class="hint">Mit den Pfeiltasten am Display blätterst du durch die ausgewählten Sorten (mittlere Taste = weiter, linke Taste = zurück), danach kommen die Seiten „Jetzt im TV“ und „Regenradar“, falls eingeschaltet. Super E5 wird immer zuerst angezeigt.</div>
   <label for="lay">Ansicht</label><select id="lay"><option value="0">Klassisch</option><option value="1">Modern</option></select>
   <div class="hint">Klassisch: schlichte Liste. Modern: Karten mit großen Preisen und Wetterkachel. Beide zeigen dieselben Informationen.</div>
   <label for="intv">Preise aktualisieren alle</label><select id="intv"><option value="15">15 Minuten</option><option value="30">30 Minuten</option><option value="60">60 Minuten</option></select>
@@ -105,6 +105,8 @@ footer b{color:#1e8c3c}
   <div id="tv_list"></div>
   <div class="row" style="margin-top:8px"><div><select id="tv_add"><option value="">Senderliste wird geladen …</option></select></div><div style="flex:0 0 auto"><button class="sec" style="margin-top:0;padding:10px 14px" onclick="tvAdd()">Hinzufügen</button></div></div>
   <div class="hint" id="tv_h">Änderungen werden mit „Speichern“ übernommen.</div>
+  <label><input type="checkbox" id="rd">Seite „Regenradar“ anzeigen</label>
+  <div class="hint">Regen rund um den Bahnhof Dresden-Niedersedlitz: Karte von jetzt, Vorhersage für 30, 60 und 90 Minuten und ob es in den nächsten 2 Stunden bei dir regnet. Solange die Seite angezeigt wird, aktualisiert sie sich alle 15 Minuten (nicht in der Nachtpause). Radardaten: Deutscher Wetterdienst.</div>
   <div id="adm_new"><label for="adm">Admin-Passwort festlegen (für den Geschenkmodus)</label><input id="adm" type="password" autocomplete="new-password" placeholder="mind. 6 Zeichen">
   <div class="hint">Nur einmal nötig. Ohne Admin-Passwort bleibt der Reiter „Geschenkmodus" gesperrt.</div></div>
   <details><summary>Erweitert</summary><label for="repo">GitHub-Repo für Updates (benutzer/repo)</label><input id="repo" placeholder="Standard"></details>
@@ -202,7 +204,7 @@ async function load(){
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
  $('ov').checked=!!C.ov;$('ovi').value=C.ovi||10;for(let i=0;i<2;i++){const c=(C.ovConn||[])[i]||{};$('ov'+(i+1)+'f').value=c.from||'';$('ov'+(i+1)+'t').value=c.to||'';$('ov'+(i+1)+'_h').textContent=c.lines?('Linien: '+c.lines):''}
  $('ov_h').textContent=C.ovStatus||'';ovShow();
- $('tv').checked=!!C.tv;TVC=C.tvc||[];tvDraw();
+ $('tv').checked=!!C.tv;$('rd').checked=C.rd!==false;TVC=C.tvc||[];tvDraw();
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
  $('g_noadm').classList.toggle('hide',C.hasAdmin);$('g_login').classList.toggle('hide',!C.hasAdmin);
  if(C.mode=='gift'){$('simple').classList.remove('hide');$('advbox').appendChild($('full'));}
@@ -336,7 +338,7 @@ async function save(){
   rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,tank:$('tank').value||0,fav:$('fav').value,favn:($('fav').selectedOptions[0]||{dataset:{}}).dataset.n||'',night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim(),
   ov:$('ov').checked?1:0,ovi:$('ovi').value,ov1f:$('ov1f').value.trim(),ov1t:$('ov1t').value.trim(),ov2f:$('ov2f').value.trim(),ov2t:$('ov2t').value.trim(),
-  tv:$('tv').checked?1:0,tvc:TVC.map(c=>c.id+'|'+c.name).join('\n')};
+  tv:$('tv').checked?1:0,rd:$('rd').checked?1:0,tvc:TVC.map(c=>c.id+'|'+c.name).join('\n')};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);
  if(!r.ok){msg('msg',esc(r.error),'err');return}

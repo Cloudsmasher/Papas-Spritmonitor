@@ -49,6 +49,7 @@ void configLoad() {
   cfg.ovConn = prefs.getString("ovc", "");
   cfg.tvEnabled = prefs.getBool("tv", true);
   cfg.tvChannels = prefs.isKey("tvc") ? prefs.getString("tvc", "") : String(tv::DEFAULT_CHANNELS);
+  cfg.radarEnabled = prefs.getBool("rd", true);
   cfg.page = prefs.getUChar("pg", 0);
   cfg.deviceOffset = prefs.getShort("doff", -1);
   cfg.lastVersion = prefs.getString("lastver", "");
@@ -57,7 +58,7 @@ void configLoad() {
   if (cfg.fuel > FUEL_DIESEL || !(cfg.fuelMask & (1 << cfg.fuel))) cfg.fuel = firstFuel();
   if (cfg.radiusKm < 1 || cfg.radiusKm > 25) cfg.radiusKm = 5;
   if (cfg.intervalMin < 15) cfg.intervalMin = 30;
-  if (cfg.page > 2) cfg.page = 0;
+  if (cfg.page > 2 && cfg.page != PAGE_RADAR) cfg.page = 0;
   if (cfg.ovInterval < 5 || cfg.ovInterval > 60) cfg.ovInterval = 10;
   if (cfg.apPass.length() < 8) cfg.apPass = DEFAULT_AP_PASS;
   if (!cfg.apSsid.length()) cfg.apSsid = DEFAULT_AP_SSID;
@@ -100,6 +101,7 @@ void configSave() {
   prefs.putString("ovc", cfg.ovConn);
   prefs.putBool("tv", cfg.tvEnabled);
   prefs.putString("tvc", cfg.tvChannels);
+  prefs.putBool("rd", cfg.radarEnabled);
   prefs.putUChar("pg", cfg.page);
   prefs.putShort("doff", cfg.deviceOffset);
   prefs.putString("lastver", cfg.lastVersion);
@@ -132,16 +134,20 @@ int tvPages() {
   return tv::pages(tv::parseChannels(cfg.tvChannels.c_str(), ch, tv::MAX_CHANNELS));
 }
 
+bool radarPageShown() { return cfg.radarEnabled && cfg.page == PAGE_RADAR; }
+
 void stepPage(int dir) {
-  // Reihe: ausgewählte Sorten (E5, E10, Diesel), danach die TV-Seiten
-  int order[3 + 2], n = 0;
+  // Reihe: ausgewählte Sorten (E5, E10, Diesel), danach die TV-Seiten, dann das Regenradar
+  // Schlüssel: Sorte 0–2, TV-Seite p = 2 + p, Regenradar = 2 + PAGE_RADAR
+  int order[3 + 2 + 1], n = 0;
   for (int f = 0; f < 3; f++)
     if (cfg.fuelMask & (1 << f)) order[n++] = f;
   int nf = n, tp = tvPages();
   for (int p = 1; p <= tp && n < 5; p++) order[n++] = 2 + p;  // 3 = TV-Seite 1, 4 = TV-Seite 2
+  if (cfg.radarEnabled) order[n++] = 2 + PAGE_RADAR;
   if (!n) return;
   int cur = 0;
-  int key = (cfg.page && cfg.page <= tp) ? 2 + cfg.page : (int)cfg.fuel;
+  int key = (cfg.page && cfg.page <= tp) ? 2 + cfg.page : radarPageShown() ? 2 + PAGE_RADAR : (int)cfg.fuel;
   for (int i = 0; i < n; i++)
     if (order[i] == key) cur = i;
   int next = ((cur + dir) % n + n) % n;

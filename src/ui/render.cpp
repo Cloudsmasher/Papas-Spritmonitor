@@ -7,6 +7,7 @@
 #include "calendar.h"
 #include "fonts.h"
 #include "qrcodegen.h"
+#include "radar.h"
 #include "text.h"
 
 using namespace fonts;
@@ -968,10 +969,257 @@ static void tvBody(Canvas &c, const MainView &v, int top, int bottom) {
   }
 }
 
+// ---------------------------------------------------------------- Seite „Regenradar“
+// Große Karte „jetzt“, drei kleine Karten (+30/+60/+90 min), Regen am Standort für 2 Stunden
+
+// Füllmuster je Stufe: Niesel = jeder 4. Punkt blau, leicht = Schachbrett blau, mäßig = blau,
+// kräftig = gelb, Starkregen = rot (nur Panelfarben, hellere Stufen als Raster)
+static bool radarDot(uint8_t l, int x, int y, Color &col) {
+  switch (l) {
+    case radar::TRACE: col = BLUE; return !(x & 1) && !(y & 1);
+    case radar::LIGHT: col = BLUE; return !((x + y) & 1);
+    case radar::MODERATE: col = BLUE; return true;
+    case radar::HEAVY: col = YELLOW; return true;
+    case radar::EXTREME: col = RED; return true;
+    default: return false;
+  }
+}
+
+// Text mit weißem Rand (lesbar über Regen und Linien)
+static void haloText(Canvas &c, const Font &f, int x, int y, const char *s, Color col, Align a) {
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+      if (dx || dy) drawText(c, f, x + dx, y + dy, s, WHITE, a);
+  drawText(c, f, x, y, s, col, a);
+}
+
+struct LabelBox { int x0, y0, x1, y1; };
+static bool boxFree(const LabelBox *b, int n, const LabelBox &k) {
+  for (int i = 0; i < n; i++)
+    if (k.x0 < b[i].x1 && k.x1 > b[i].x0 && k.y0 < b[i].y1 && k.y1 > b[i].y0) return false;
+  return true;
+}
+
+// Ortsnamen: Städte zuerst (nach Einwohnern), dann Ortsteile/Dörfer nach Nähe zum Standort.
+// Ein Name wird nur gezeichnet, wenn er nichts anderes überdeckt.
+static void radarLabels(Canvas &c, const radar::Base &b, int x, int y, int px, LabelBox *used, int nUsed) {
+  const float s = (float)px / (2 * radar::RADIUS_KM);
+  int order[radar::MAX_LABELS], n = 0;
+  double key[radar::MAX_LABELS];
+  for (int i = 0; i < b.nLabels; i++) {
+    order[n] = i;
+    key[n++] = radar::importance(b.label[i]);
+  }
+  for (int i = 1; i < n; i++)
+    for (int j = i; j > 0 && key[j] > key[j - 1]; j--) {
+      int t = order[j]; order[j] = order[j - 1]; order[j - 1] = t;
+      double u = key[j]; key[j] = key[j - 1]; key[j - 1] = u;
+    }
+  int shown = 0;
+  for (int k = 0; k < n && shown < 40; k++) {
+    const radar::Label &l = b.label[order[k]];
+    const Font &f = l.kind == radar::CITY ? B15 : l.kind == radar::TOWN ? B13 : l.kind == radar::DISTRICT ? B12 : R12;
+    int lx = x + (int)lroundf((l.ex + radar::RADIUS_KM) * s);
+    int ly = y + (int)lroundf((radar::RADIUS_KM - l.ny) * s);
+    int w = textWidth(f, l.name), h = capHeight(f);
+    bool dot = l.kind == radar::TOWN;  // Großstadt und Ortsteile sind Flächen: Name ohne Punkt
+    // Lagen: rechts, links, oben, unten vom Punkt (Ortsteile: mittig)
+    struct P { int tx, ty; Align a; } cand[6];
+    int nc = 0;
+    if (dot) {
+      cand[nc++] = {lx + 6, ly + h / 2, LEFT};
+      cand[nc++] = {lx - 6, ly + h / 2, RIGHT};
+      cand[nc++] = {lx, ly - 6, CENTER};
+      cand[nc++] = {lx, ly + h + 6, CENTER};
+    } else {
+      // Flächen (Großstadt, Bezirk, Ortsteil): mittig, sonst knapp darüber oder darunter
+      int off = l.kind == radar::CITY ? 12 : 7;
+      cand[nc++] = {lx, ly + h / 2, CENTER};
+      cand[nc++] = {lx, ly - off, CENTER};
+      cand[nc++] = {lx, ly + h + off, CENTER};
+      if (l.kind == radar::DISTRICT && w <= 60) {  // kurze Bezirksnamen auch seitlich versetzt (z. B. Prohlis)
+        cand[nc++] = {lx + 4, ly + h / 2, RIGHT};
+        cand[nc++] = {lx - 4, ly + h / 2, LEFT};
+      }
+    }
+    for (int ci = 0; ci < nc; ci++) {
+      int bx0 = cand[ci].a == LEFT ? cand[ci].tx : cand[ci].a == RIGHT ? cand[ci].tx - w : cand[ci].tx - w / 2;
+      LabelBox bb = {bx0 - 2, cand[ci].ty - h - 2, bx0 + w + 2, cand[ci].ty + 3};
+      LabelBox db = {lx - 3, ly - 3, lx + 3, ly + 3};
+      if (bb.x0 < x + 2 || bb.x1 > x + px - 2 || bb.y0 < y + 2 || bb.y1 > y + px - 2) continue;
+      if (!boxFree(used, nUsed, bb) || (dot && !boxFree(used, nUsed, db))) continue;
+      used[nUsed++] = bb;
+      if (dot) {
+        used[nUsed++] = db;
+        c.fillRect(lx - 3, ly - 3, 7, 7, WHITE);
+        c.fillRect(lx - 2, ly - 2, 5, 5, BLACK);
+      }
+      haloText(c, f, cand[ci].tx, cand[ci].ty, l.name, BLACK, cand[ci].a);
+      shown++;
+      break;
+    }
+  }
+}
+
+// Karte bei (x, y) mit px×px Punkten, Norden oben, Standort in der Mitte.
+// big: Grenzen, Ortsnamen, Maßstab, Nordpfeil, Uhrzeit
+static void radarMap(Canvas &c, const radar::View &r, const radar::Map &mp, int x, int y, int px, bool big) {
+  const int G = radar::GRID, B = radar::MAP_PX;
+  const radar::Base *base = r.base;
+  for (int py = 0; py < px; py++) {
+    int row = py * G / px, by = py * B / px;
+    for (int qx = 0; qx < px; qx++) {
+      int X = x + qx, Y = y + py, bx = qx * B / px;
+      Color cc;
+      if (radarDot(mp.cell[row * G + qx * G / px], X, Y, cc)) c.setPixel(X, Y, cc);
+      if (base) {
+        if (base->river && radar::pixelSet(base->river, bx, by)) c.setPixel(X, Y, BLACK);
+        else if (big && base->border && radar::pixelSet(base->border, bx, by) && ((X + Y) % 3)) c.setPixel(X, Y, BLACK);
+      }
+    }
+  }
+  int hx = x + px / 2, hy = y + px / 2;
+  int dr = big ? 6 : 4;
+  if (big) {
+    LabelBox used[2 * radar::MAX_LABELS + 8];
+    int nu = 0;
+    // freigehaltene Stellen: Uhrzeit, Nordpfeil, Maßstab, Standort
+    used[nu++] = {x, y, x + 140, y + 34};
+    used[nu++] = {x + px - 32, y, x + px, y + 46};
+    used[nu++] = {x, y + px - 28, x + 110, y + px};
+    used[nu++] = {hx - 9, hy - 9, hx + 9, hy + 9};
+    if (base) radarLabels(c, *base, x, y, px, used, nu);
+    // Nordpfeil oben rechts
+    int nx = x + px - 18, ny = y + 10;
+    c.fillRect(nx - 10, ny - 4, 20, 34, WHITE);
+    c.fillTriangle(nx, ny, nx - 6, ny + 12, nx + 6, ny + 12, BLACK);
+    drawText(c, B13, nx, ny + 27, "N", BLACK, CENTER);
+    // Maßstab unten links: 10 km
+    int sl = (int)lroundf(10.0f * px / (2 * radar::RADIUS_KM));
+    int sx = x + 10, sy = y + px - 12;
+    c.fillRect(sx - 4, sy - 16, sl + 8, 24, WHITE);
+    c.fillRect(sx, sy, sl, 3, BLACK);
+    c.vline(sx, sy - 4, 7, BLACK, 2);
+    c.vline(sx + sl - 2, sy - 4, 7, BLACK, 2);
+    drawText(c, R11, sx + sl / 2, sy - 4, "10 km", BLACK, CENTER);
+    // Uhrzeit der Messung oben links
+    char t[24];
+    snprintf(t, sizeof t, "Jetzt · %02d:%02d", mp.h, mp.m);
+    int w = textWidth(B14, t);
+    c.fillRoundRect(x + 6, y + 6, w + 16, 22, 6, BLACK);
+    drawText(c, B14, x + 14, y + 22, t, WHITE);
+  }
+  // Standort: roter Punkt mit weißem und schwarzem Rand (Rot = Starkregen, daher mit Rand)
+  c.fillCircle(hx, hy, dr + 3, WHITE);
+  c.fillCircle(hx, hy, dr + 1, BLACK);
+  c.fillCircle(hx, hy, dr - 1, RED);
+  c.rect(x, y, px, px, BLACK, big ? 2 : 1);
+}
+
+static void radarSwatch(Canvas &c, int x, int y, int w, int h, uint8_t l) {
+  for (int py = 0; py < h; py++)
+    for (int qx = 0; qx < w; qx++) {
+      Color cc;
+      if (radarDot(l, x + qx, y + py, cc)) c.setPixel(x + qx, y + py, cc);
+    }
+}
+
+static void radarBody(Canvas &c, const MainView &v, int top, int bottom) {
+  const int X0 = 12, X1 = 788;
+  drawWeatherIcon(c, X0 + 15, top + 18, 30, 63, true);
+  int x = drawText(c, B20, X0 + 38, top + 27, "Regenradar", BLACK);
+  const radar::View *r = v.radar;
+  if (r && !r->error && r->place[0]) {
+    char t[64];
+    snprintf(t, sizeof t, "%d × %d km um %s", 2 * radar::RADIUS_KM, 2 * radar::RADIUS_KM, r->place);
+    drawText(c, R14, x + 12, top + 27, t, BLACK);
+  }
+  int y = top + 36;
+  if (r && !r->error && r->nSeries) {
+    int eh, em, tot = r->sh * 60 + r->sm + (r->nSeries - 1) * 5;
+    eh = (tot / 60) % 24;
+    em = tot % 60;
+    char t[64];
+    snprintf(t, sizeof t, "Messung %02d:%02d · Vorhersage bis %02d:%02d", r->sh, r->sm, eh, em);
+    drawText(c, R13, X1, top + 27, t, BLACK, RIGHT);
+  }
+  c.fillRect(X0, y - 2, X1 - X0, 2, BLACK);
+  if (!r || r->error || r->nMaps == 0) {
+    int cy = (y + bottom) / 2;
+    drawText(c, B20, Canvas::W / 2, cy - 6, "Das Regenradar ist gerade nicht abrufbar", BLACK, CENTER);
+    drawText(c, R15, Canvas::W / 2, cy + 22, "Neuer Versuch beim nächsten Update oder mit der grünen Taste", BLACK,
+             CENTER);
+    return;
+  }
+  const int mapTop = y + 8;
+  const int MS = radar::MAP_PX;
+  radarMap(c, *r, r->map[0], X0, mapTop, MS, true);
+
+  // Rechte Seite
+  const int RX = X0 + MS + 20, RW = X1 - RX;
+  const int SM = (RW - 2 * 16) / 3;
+  for (int i = 1; i < 4; i++) {
+    int sx = RX + (i - 1) * (SM + 16);
+    if (i < r->nMaps) {
+      radarMap(c, *r, r->map[i], sx, mapTop, SM, false);
+      char t[16], u[16];
+      snprintf(t, sizeof t, "%02d:%02d", r->map[i].h, r->map[i].m);
+      snprintf(u, sizeof u, "in %d min", r->map[i].offMin);
+      int tx = drawText(c, B14, sx, mapTop + SM + 17, t, BLACK);
+      drawText(c, R12, tx + 6, mapTop + SM + 17, u, BLACK);
+    } else {
+      c.rect(sx, mapTop, SM, SM, BLACK);
+      drawText(c, R12, sx + SM / 2, mapTop + SM / 2 + 4, "keine Vorhersage", BLACK, CENTER);
+    }
+  }
+  int sy = mapTop + SM + 27;
+  c.hline(RX, sy, RW, BLACK);
+
+  // Regen am Standort in 5-Minuten-Schritten
+  drawText(c, B14, RX, sy + 22, r->snow ? "Bei dir in den nächsten 2 Stunden (Schnee)" : "Bei dir in den nächsten 2 Stunden",
+           BLACK);
+  const int CH = 56, by = sy + 32 + CH;  // Grundlinie
+  const int n = r->nSeries;
+  const int step = RW / radar::MAX_SERIES, bw = step - 4;
+  for (int i = 0; i < n; i++) {
+    int bx = RX + i * step;
+    int l = r->series[i];
+    if (l) {
+      int h = 8 + (l - 1) * (CH - 8) / 4;
+      radarSwatch(c, bx, by - h, bw, h, (uint8_t)(l < radar::MODERATE ? radar::MODERATE : l));
+      if (l == radar::HEAVY) c.rect(bx, by - h, bw, h, BLACK);
+    }
+  }
+  c.hline(RX, by, step * radar::MAX_SERIES - 4, BLACK, 2);
+  for (int i = 0; i < radar::MAX_SERIES; i += 6) {
+    int bx = RX + i * step + bw / 2;
+    c.vline(bx, by + 2, 4, BLACK);
+    char t[12];
+    if (i == 0) snprintf(t, sizeof t, "jetzt");
+    else {
+      int tot = r->sh * 60 + r->sm + i * 5;
+      snprintf(t, sizeof t, "%02d:%02d", (tot / 60) % 24, tot % 60);
+    }
+    drawText(c, R11, bx, by + 17, t, BLACK, i == 0 ? LEFT : CENTER);
+  }
+  // Satz
+  drawText(c, B20, RX, by + 50, r->summary, r->wet ? BLUE : GREEN);
+
+  // Legende
+  const int ly = bottom - 22;
+  static const char *names[] = {"Niesel", "leicht", "mäßig", "kräftig", "Starkregen"};
+  int lx = RX;
+  for (int l = 1; l <= 5; l++) {
+    radarSwatch(c, lx, ly, 16, 14, (uint8_t)l);
+    c.rect(lx, ly, 16, 14, BLACK);
+    lx = drawText(c, R12, lx + 21, ly + 12, names[l - 1], BLACK) + 14;
+  }
+}
+
 static void footer(Canvas &c, const MainView &v) {
   c.hline(0, 461, Canvas::W, BLACK);
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
-  const char *src = v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com · Fahrplan: VVO"
+  const char *src = v.radarPage ? "Radar: Deutscher Wetterdienst (über Bright Sky) · Karte: DWD, © OpenStreetMap-Mitwirkende" : v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com · Fahrplan: VVO"
                                            : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com · Fahrplan: VVO")
                                : (v.hasCz ? "Preise: Tankerkönig (MTS-K), Tank ONO · Wetter: Open-Meteo.com"
                                           : "Preise: Tankerkönig (MTS-K) · Wetter: Open-Meteo.com");
@@ -989,6 +1237,11 @@ static void footer(Canvas &c, const MainView &v) {
 void renderMain(Canvas &c, const MainView &v) {
   c.clear(WHITE);
   header(c, v);
+  if (v.radarPage) {
+    radarBody(c, v, 58, 458);
+    footer(c, v);
+    return;
+  }
   if (v.tvPage) {
     tvBody(c, v, 58, 458);
     footer(c, v);
@@ -1502,7 +1755,7 @@ static void infoTile(Canvas &c, const MainView &v, int y, int h) {
 static void footer(Canvas &c, const MainView &v) {
   // Akku, WLAN und Uhrzeit stehen in der Kopfleiste, hier nur Quellen und Hinweis
   const int base = 472;
-  const char *src = v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com · VVO"
+  const char *src = v.radarPage ? "Radar: Deutscher Wetterdienst (über Bright Sky) · Karte: DWD, © OpenStreetMap-Mitwirkende" : v.tvPage ? "TV-Programm: MagentaTV" : v.nTransit ? (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com · VVO"
                                            : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com · VVO")
                                : (v.hasCz ? "Daten: Tankerkönig (MTS-K) · Tank ONO · Open-Meteo.com"
                                           : "Daten: Tankerkönig (MTS-K) · Open-Meteo.com");
@@ -1522,6 +1775,11 @@ static void footer(Canvas &c, const MainView &v) {
 void renderMainModern(Canvas &c, const MainView &v) {
   c.clear(WHITE);
   modern::header(c, v);
+  if (v.radarPage) {
+    radarBody(c, v, 52, 458);
+    modern::footer(c, v);
+    return;
+  }
   if (v.tvPage) {
     tvBody(c, v, 52, 458);
     modern::footer(c, v);

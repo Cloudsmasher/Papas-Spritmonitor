@@ -131,6 +131,60 @@ int httpsGet(const String &url, String &body, size_t maxLen, bool asBrowser) {
   return code;
 }
 
+int httpsGetBuf(const String &url, char *buf, size_t cap, size_t &len) {
+  len = 0;
+  NetworkClientSecure client;
+  client.useBuiltinCACertBundle();
+  HTTPClient http;
+  http.setTimeout(15000);
+  http.setConnectTimeout(8000);
+  if (!http.begin(client, url)) return -100;
+  http.setUserAgent(API_USER_AGENT);
+  int code = http.GET();
+  if (code != 200) {
+    http.end();
+    return code;
+  }
+  int total = http.getSize();
+  if (total < 0) {
+    // ohne Längenangabe (chunked): über getString, das die Blöcke zusammensetzt
+    String body = http.getString();
+    http.end();
+    if (body.length() >= cap) return -101;
+    memcpy(buf, body.c_str(), body.length());
+    len = body.length();
+    buf[len] = 0;
+    return code;
+  }
+  if ((size_t)total >= cap) {
+    http.end();
+    return -101;
+  }
+  // Eigene Leseschleife: readBytes() bricht bei TLS ab, sobald gerade nichts im Puffer liegt
+  NetworkClient *s = http.getStreamPtr();
+  uint32_t t0 = millis(), lastData = millis();
+  while ((int)len < total) {
+    int avail = s->available();
+    if (avail <= 0) {
+      if (!s->connected() || avail < 0 || millis() - lastData > 20000 || millis() - t0 > 90000) break;
+      delay(5);
+      continue;
+    }
+    size_t want = total - len;
+    if ((size_t)avail < want) want = avail;
+    int n = s->read((uint8_t *)buf + len, want);
+    if (n <= 0) {
+      delay(5);
+      continue;
+    }
+    len += n;
+    lastData = millis();
+  }
+  http.end();
+  buf[len] = 0;
+  return (int)len == total ? code : -102;
+}
+
 int httpsPostJson(const String &url, const String &json, String &body, size_t maxLen) {
   NetworkClientSecure client;
   client.useBuiltinCACertBundle();

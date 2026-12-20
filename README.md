@@ -8,6 +8,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 - Zwei Ansichten (klassisch/modern), Tank-Tipp aus gelernten Tageszeiten, Ersparnis beim Volltanken, Lieblingstankstelle, Wochenvergleich, Glättewarnung, eigene Termine mit Countdown und Schichtplan (Tank-Tipp vor der Schicht, Wetter für Hin- und Heimweg)
 - Optional Bus & Bahn (Verkehrsverbund Oberelbe): nächste Abfahrten für bis zu zwei Verbindungen, häufiger aktualisiert als die Preise
 - Seite „Jetzt im TV“ (mit den Pfeiltasten): laufende und nächste Sendung für bis zu 20 frei wählbare Sender
+- Seite „Regenradar“ (mit den Pfeiltasten): Radarkarte rund um Dresden mit Ortsnamen, Vorhersage für 30/60/90 Minuten und Regen am Standort für die nächsten 2 Stunden
 
 ## Bedienung
 
@@ -15,7 +16,7 @@ Ein Schreibtisch-Display für den **Seeed reTerminal E1002** (ESP32-S3, 7,3" E-I
 |---|---|
 | Grün (rechts) kurz | sofort aktualisieren |
 | Grün lang (3 s) | Wartungsmodus: Webseite im Heim-WLAN (`http://spritmonitor.local`), 15 Minuten |
-| Mitte / Links | nächste / vorherige Seite: Spritsorten (Auswahl im Webportal), danach „Jetzt im TV“ |
+| Mitte / Links | nächste / vorherige Seite: Spritsorten (Auswahl im Webportal), danach „Jetzt im TV“ und „Regenradar“ |
 
 Ohne Einrichtung öffnet das Gerät den Hotspot `Spritmonitor-Setup` (Passwort steht auf dem Display).
 
@@ -52,4 +53,4 @@ Vor dem Flashen das Gerät einschalten; schläft es, die grüne Taste drücken.
 
 - Schrift [Inter](https://rsms.me/inter/) – SIL Open Font License 1.1 (`tools/fonts/Inter-LICENSE.txt`)
 - [QR-Code-Generator](https://www.nayuki.io/page/qr-code-generator-library) von Project Nayuki – MIT
-- Preisdaten: Tankerkönig (MTS-K), CC BY 4.0 · Wetter: Open-Meteo.com, CC BY 4.0 · Fahrplandaten: VVO · TV-Programm: MagentaTV
+- Preisdaten: Tankerkönig (MTS-K), CC BY 4.0 · Wetter: Open-Meteo.com, CC BY 4.0 · Fahrplandaten: VVO · TV-Programm: MagentaTV · Radar: Deutscher Wetterdienst (über Bright Sky) · Kartengrundlage: DWD, © OpenStreetMap-Mitwirkende (ODbL)

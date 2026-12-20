@@ -31,6 +31,7 @@ struct Settings {
   String shifts;            // Schichtplan, Format siehe insights::parseShifts
   bool ovEnabled = false;   // Bus und Bahn anzeigen (ersetzt Platz 4)
   uint8_t ovInterval = 10;  // Abfahrten aktualisieren alle … Minuten
+  bool ovBig = true;        // Bus und Bahn groß (Standard an): nur 2 Tankstellen, 3 Abfahrten in großer Schrift
   String ovConn;            // Verbindungen, Format siehe transit::parseConns
   bool tvEnabled = true;    // Seite „Jetzt im TV“ (mit den Pfeiltasten erreichbar)
   String tvChannels;        // Sender, Format siehe tv::parseChannels

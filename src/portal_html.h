@@ -90,6 +90,8 @@ footer b{color:#1e8c3c}
   <label for="ovi">Abfahrten aktualisieren alle</label><select id="ovi"><option value="5">5 Minuten</option><option value="10">10 Minuten</option><option value="15">15 Minuten</option><option value="20">20 Minuten</option><option value="30">30 Minuten</option></select>
   <div class="hint">Gilt nur, wenn Bus &amp; Bahn eingeschaltet ist. Die Preise kommen weiter im oben eingestellten Abstand. Jede Aktualisierung kostet Akku (das Bild baut sich jedes Mal ca. 30 Sekunden neu auf). In der Nachtpause ruht auch Bus &amp; Bahn.</div>
   <div id="ovbox" class="hide">
+  <label><input type="checkbox" id="ovb">Bus &amp; Bahn groß anzeigen</label>
+  <div class="hint">Nur zwei Tankstellen, dafür die Abfahrten in großer Schrift und je Verbindung drei statt zwei.</div>
   <label>Verbindung 1</label>
   <div class="row"><div><input id="ov1f" placeholder="Start, z. B. Postplatz"></div><div><input id="ov1t" placeholder="Ziel, z. B. Hauptbahnhof"></div></div>
   <div class="hint" id="ov1_h"></div>
@@ -202,7 +204,7 @@ async function load(){
  $('loc').value=C.location;$('loc_h').textContent=C.geoOk?('Gefunden: '+C.place):'';
  $('rad').value=C.radius;for(let i=0;i<3;i++)$('f'+i).checked=!!(C.fuelMask&(1<<i));$('intv').value=C.interval;$('lay').value=C.layout||0;$('tank').value=C.tank;
  $('night').checked=C.night;$('cz').checked=C.cz;$('cz_h').textContent=C.onoStatus||'';$('nfrom').value=hm(C.nightFrom);$('nto').value=hm(C.nightTo);
- $('ov').checked=!!C.ov;$('ovi').value=C.ovi||10;for(let i=0;i<2;i++){const c=(C.ovConn||[])[i]||{};$('ov'+(i+1)+'f').value=c.from||'';$('ov'+(i+1)+'t').value=c.to||'';$('ov'+(i+1)+'_h').textContent=c.lines?('Linien: '+c.lines):''}
+ $('ov').checked=!!C.ov;$('ovi').value=C.ovi||10;$('ovb').checked=!!C.ovb;for(let i=0;i<2;i++){const c=(C.ovConn||[])[i]||{};$('ov'+(i+1)+'f').value=c.from||'';$('ov'+(i+1)+'t').value=c.to||'';$('ov'+(i+1)+'_h').textContent=c.lines?('Linien: '+c.lines):''}
  $('ov_h').textContent=C.ovStatus||'';ovShow();
  $('tv').checked=!!C.tv;$('rd').checked=C.rd!==false;TVC=C.tvc||[];tvDraw();
  $('repo').value=C.repo;$('adm_new').classList.toggle('hide',C.hasAdmin);
@@ -337,7 +339,7 @@ async function save(){
  const d={ssid:ssidOf('ssid','ssid_m'),pass:$('pass').value,key:$('key').value.trim(),loc:$('loc').value.trim(),
   rad:$('rad').value,cz:$('cz').checked?1:0,fmask:($('f0').checked?1:0)|($('f1').checked?2:0)|($('f2').checked?4:0),intv:$('intv').value,lay:$('lay').value,tank:$('tank').value||0,fav:$('fav').value,favn:($('fav').selectedOptions[0]||{dataset:{}}).dataset.n||'',night:$('night').checked?1:0,
   nfrom:mh($('nfrom').value||'22:00'),nto:mh($('nto').value||'06:00'),adm:$('adm').value,repo:$('repo').value.trim(),
-  ov:$('ov').checked?1:0,ovi:$('ovi').value,ov1f:$('ov1f').value.trim(),ov1t:$('ov1t').value.trim(),ov2f:$('ov2f').value.trim(),ov2t:$('ov2t').value.trim(),
+  ov:$('ov').checked?1:0,ovi:$('ovi').value,ovb:$('ovb').checked?1:0,ov1f:$('ov1f').value.trim(),ov1t:$('ov1t').value.trim(),ov2f:$('ov2f').value.trim(),ov2t:$('ov2t').value.trim(),
   tv:$('tv').checked?1:0,rd:$('rd').checked?1:0,tvc:TVC.map(c=>c.id+'|'+c.name).join('\n')};
  msg('msg','Speichere …');$('fin').classList.add('hide');
  const r=await P('/api/save',d);

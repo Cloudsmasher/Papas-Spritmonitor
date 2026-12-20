@@ -47,6 +47,7 @@ void configLoad() {
   cfg.shifts = prefs.getString("sh", "");
   cfg.ovEnabled = prefs.getBool("ov", false);
   cfg.ovInterval = prefs.getUChar("ovi", 10);
+  cfg.ovBig = prefs.getBool("ovb", true);
   cfg.ovConn = prefs.getString("ovc", "");
   cfg.tvEnabled = prefs.getBool("tv", true);
   cfg.tvChannels = prefs.isKey("tvc") ? prefs.getString("tvc", "") : String(tv::DEFAULT_CHANNELS);
@@ -99,6 +100,7 @@ void configSave() {
   prefs.putString("sh", cfg.shifts);
   prefs.putBool("ov", cfg.ovEnabled);
   prefs.putUChar("ovi", cfg.ovInterval);
+  prefs.putBool("ovb", cfg.ovBig);
   prefs.putString("ovc", cfg.ovConn);
   prefs.putBool("tv", cfg.tvEnabled);
   prefs.putString("tvc", cfg.tvChannels);

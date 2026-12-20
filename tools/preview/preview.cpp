@@ -557,6 +557,19 @@ int main(int argc, char **argv) {
     x.tr[1].dep[1].delay = 12;
     strcpy(x.statusNote, "Bus/Bahn: keine aktuellen Abfahrten"); x.noteError = true;  // längste Fußzeile
     shots[ns++] = {"oepnv_ausfall", x};
+    MainView g = o;  // Bus & Bahn groß: 2 Tankstellen, 3 Abfahrten
+    g.transitBig = true;
+    g.tr[0].nDep = 3; g.tr[0].dep[2] = {15, 26, 0, false, ""};
+    g.tr[1].nDep = 3; g.tr[1].dep[2] = {15, 4, 0, false, "S1"};
+    shots[ns++] = {"oepnv_gross", g};
+    MainView gx = g;  // groß mit Ausfall, langer Verspätung und langen Namen
+    gx.tr[0].dep[0].cancelled = true; gx.tr[0].dep[0].delay = 0;
+    gx.tr[1].dep[1].delay = 12;
+    strcpy(gx.tr[0].from, "Dresden Wilhelm-Franke-Straße"); strcpy(gx.tr[0].to, "Pirna Bahnhof/ZOB");
+    shots[ns++] = {"oepnv_gross_ausfall", gx};
+    MainView g1 = g;  // groß mit nur einer Verbindung, ohne CZ-Zeile
+    g1.nTransit = 1; g1.hasCz = false;
+    shots[ns++] = {"oepnv_gross_eine", g1};
   }  {
     MainView t = v;  // Seite „Jetzt im TV“ um 20:43
     t.tvPage = true;

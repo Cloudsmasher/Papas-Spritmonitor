@@ -488,6 +488,75 @@ static void transitLine(Canvas &c, const TransitView &t, int x0, int x1, int bas
   drawText(c, rf, ax + aw - 5, base, fitTo, BLACK);
 }
 
+// Große Darstellung (Option „Bus & Bahn groß“), zwei Zeilen je Verbindung:
+//   [Symbol][Linie] Start → Ziel
+//                   14:46 +2     15:06     S1 15:26
+// nf = Haltestellen, tf = Uhrzeit, sf = Verspätung/Linie. base1/base2 = Grundlinien der beiden Zeilen.
+// Breite des breitesten Linienkürzels („S2 “) über alle Verbindungen, damit die Uhrzeiten untereinander stehen
+static int transitPrefixW(const MainView &v, const Font &sf) {
+  int pre = 0;
+  for (int i = 0; i < v.nTransit && i < 2; i++)
+    for (int k = 0; k < v.tr[i].nDep; k++)
+      if (v.tr[i].dep[k].line[0]) {
+        char lb[10];
+        snprintf(lb, sizeof lb, "%s ", v.tr[i].dep[k].line);
+        int w = textWidth(sf, lb);
+        if (w > pre) pre = w;
+      }
+  return pre;
+}
+
+static void transitBigLine(Canvas &c, const TransitView &t, int x0, int x1, int base1, int base2, const Font &nf,
+                           const Font &tf, const Font &sf, int badgeH, int pre) {
+  int cy = base1 - capHeight(nf) / 2;
+  Color lc = t.kind == 1 ? GREEN : (t.kind == 2 ? RED : BLUE);
+  if (t.kind) trainIcon(c, x0 + 9, cy, BLACK, WHITE);
+  else busIcon(c, x0 + 9, cy, BLACK, WHITE);
+  int bw = textWidth(B15, t.line) + 14;
+  if (bw < badgeH + 6) bw = badgeH + 6;
+  c.fillRoundRect(x0 + 24, cy - badgeH / 2, bw, badgeH, 6, lc);
+  drawText(c, B15, x0 + 24 + bw / 2, cy + capHeight(B15) / 2, t.line, WHITE, CENTER);
+
+  // Start → Ziel
+  char fitFrom[40], fitTo[40];
+  int rx = x0 + 24 + bw + 10, avail = x1 - rx, aw = 22;
+  fitText(nf, t.to, avail / 2, fitTo, sizeof fitTo);
+  fitText(nf, t.from, avail - aw - textWidth(nf, fitTo), fitFrom, sizeof fitFrom);
+  int ax = drawText(c, nf, rx, base1, fitFrom, BLACK) + 6;
+  int ay = base1 - capHeight(nf) / 2;
+  c.line(ax, ay, ax + 10, ay, 2.0f, BLACK);
+  c.fillTriangle(ax + 9, ay - 5, ax + 15, ay, ax + 9, ay + 5, BLACK);
+  drawText(c, nf, ax + aw - 4, base1, fitTo, BLACK);
+
+  // Abfahrten in drei festen Spalten, bündig mit dem Liniensymbol; Uhrzeiten untereinander,
+  // davor ggf. die Linie dieser Abfahrt (z. B. „S2“)
+  const int xs = x0 + 24, colW = (x1 - xs) / 3;
+  if (t.nDep == 0) {
+    drawText(c, nf, xs, base2, "keine Abfahrten", BLACK);
+    return;
+  }
+  for (int k = 0; k < t.nDep && k < 3; k++) {
+    int x = xs + k * colW;
+    const TransitDep &d = t.dep[k];
+    char tm[12], ex[16];
+    fmtHM(d.h, d.m, tm, sizeof tm);
+    ex[0] = 0;
+    if (d.cancelled) snprintf(ex, sizeof ex, " fällt aus");
+    else if (d.delay > 0) snprintf(ex, sizeof ex, " +%d", d.delay);
+    if (d.line[0]) {
+      char lb[10];
+      snprintf(lb, sizeof lb, "%s ", d.line);
+      drawText(c, sf, x + pre, base2, lb, lc, RIGHT);
+    }
+    Run r[2];
+    int n = 0;
+    r[n++] = {&tf, tm, d.cancelled ? RED : BLACK};
+    if (ex[0]) r[n++] = {&sf, ex, RED};
+    if (x + pre + runsWidth(r, n) > x1) break;  // passt nicht mehr
+    drawRuns(c, x + pre, base2, r, n);
+  }
+}
+
 // "Volltanken (50 l): 1,90 € günstiger als Ø"
 static bool saveText(const MainView &v, char *out, int n) {
   if (v.tankLiters <= 0 || v.saveEur < 0.10f || v.nStations < 1 || v.nOpen < 2) return false;
@@ -713,7 +782,8 @@ static void leftColumn(Canvas &c, const MainView &v) {
   } else {
     char save[80];
     if (!saveText(v, save, sizeof save)) save[0] = 0;
-    int y = 98, n = v.nTransit ? (v.nStations < 3 ? v.nStations : 3) : v.nStations;
+    int rows = v.nTransit ? (v.transitBig ? 2 : 3) : 4;
+    int y = 98, n = v.nStations < rows ? v.nStations : rows;
     for (int i = 0; i < n; i++) {
       stationRow(c, y, v.st[i], i == 0, priceColor(v, i), save);
       y += i == 0 ? 78 : 60;
@@ -722,7 +792,17 @@ static void leftColumn(Canvas &c, const MainView &v) {
   }
 
   // Bus und Bahn an Stelle von Platz 4 (y 298–354)
-  if (v.nTransit) {
+  if (v.nTransit && v.transitBig) {
+    // groß: an Stelle von Platz 3 und 4 (y 238–352), je Verbindung 57 px
+    c.hline(LX + 8, 237, LR - LX - 8, BLACK);
+    int nt = v.nTransit < 2 ? v.nTransit : 2;
+    int top = nt == 1 ? 266 : 238;
+    for (int k = 0; k < nt; k++) {
+      int t = top + k * 57;
+      if (k) c.hline(LX + 40, t, LR - LX - 40, BLACK);
+      transitBigLine(c, v.tr[k], LX + 8, LR - 4, t + 22, t + 50, B17, B28, B15, 22, transitPrefixW(v, B15));
+    }
+  } else if (v.nTransit) {
     c.hline(LX + 8, 297, LR - LX - 8, BLACK);
     for (int k = 0; k < v.nTransit && k < 2; k++)
       transitLine(c, v.tr[k], LX + 8, LR - 4, 320 + k * 26, R14, B17, B13, 20);
@@ -1628,7 +1708,8 @@ static void leftColumn(Canvas &c, const MainView &v) {
     char save[80];
     if (!saveText(v, save, sizeof save)) save[0] = 0;
     gView = &v;
-    int y = 106, n = v.nTransit ? (v.nStations < 3 ? v.nStations : 3) : v.nStations;
+    int rows = v.nTransit ? (v.transitBig ? 2 : 3) : 4;
+    int y = 106, n = v.nStations < rows ? v.nStations : rows;
     for (int i = 0; i < n; i++) {
       stationRow(c, y, v.st[i], i == 0, priceColor(v, i), save);
       y += i == 0 ? 76 : 50;
@@ -1636,7 +1717,17 @@ static void leftColumn(Canvas &c, const MainView &v) {
     }
   }
   // Bus und Bahn an Stelle von Platz 4 (y 282–330)
-  if (v.nTransit) {
+  if (v.nTransit && v.transitBig) {
+    // groß: an Stelle von Platz 3 und 4 (y 234–330), je Verbindung 46 px
+    c.roundRect(L, 234, R - L, 96, 10, BLACK, 1);
+    int nt = v.nTransit < 2 ? v.nTransit : 2;
+    int top = nt == 1 ? 257 : 236;
+    for (int k = 0; k < nt; k++) {
+      int t = top + k * 46;
+      if (k) c.hline(L + 40, t + 1, R - L - 54, BLACK);
+      transitBigLine(c, v.tr[k], L + 8, R - 10, t + 18, t + 41, B15, B22, B14, 20, transitPrefixW(v, B14));
+    }
+  } else if (v.nTransit) {
     c.roundRect(L, 282, R - L, 48, 10, BLACK, 1);
     for (int k = 0; k < v.nTransit && k < 2; k++)
       transitLine(c, v.tr[k], L + 8, R - 10, 301 + k * 21, R13, B15, B12, 17);

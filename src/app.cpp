@@ -358,6 +358,8 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
 
   // Bus und Bahn: nächste Abfahrten aus dem Zwischenspeicher
   if (ovActive() && !v.tvPage && !v.radarPage) {
+    v.transitBig = cfg.ovBig;
+    const int maxDep = cfg.ovBig ? 3 : 2;
     static transit::Conn conns[transit::MAX_CONN];
     int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
     for (int c = 0; c < nc; c++) {
@@ -370,8 +372,8 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
       const TransitCache &tc = store.ov[c];
       // nur Abfahrten aus einem Abruf, der höchstens 3 h zurückliegt
       if (!tc.fetched || now - tc.fetched > 3 * 3600) continue;
-      int ix[2];
-      int k = transit::upcoming(tc.deps, tc.nDeps, now, ix, 2);
+      int ix[3];
+      int k = transit::upcoming(tc.deps, tc.nDeps, now, ix, maxDep);
       for (int i = 0; i < k; i++) {
         const transit::Dep &d = tc.deps[ix[i]];
         TransitDep &o = t.dep[t.nDep++];
@@ -449,7 +451,7 @@ static void buildView(MainView &v, time_t now, time_t nextWake, bool wifiOk, con
     idx[j + 1] = x;
   }
   // mit Bus und Bahn nur 3 Tankstellen
-  int rows = v.nTransit ? 3 : 4;
+  int rows = v.nTransit ? (v.transitBig ? 2 : 3) : 4;
   v.nStations = n < rows ? n : rows;
   // Lieblingstankstelle: steht sie nicht unter den angezeigten, ersetzt sie die letzte Zeile
   if (cfg.favId.length()) {

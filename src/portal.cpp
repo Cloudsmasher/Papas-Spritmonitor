@@ -164,6 +164,7 @@ static void handleConfig() {
   }
   d["ov"] = cfg.ovEnabled;
   d["ovi"] = cfg.ovInterval;
+  d["ovb"] = cfg.ovBig;
   {
     static transit::Conn conns[transit::MAX_CONN];
     int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);
@@ -315,6 +316,7 @@ static void handleSave() {
     cfg.ovEnabled = server.arg("ov") == "1";
     int ovi = server.arg("ovi").toInt();
     cfg.ovInterval = (ovi == 5 || ovi == 15 || ovi == 20 || ovi == 30) ? ovi : 10;
+    cfg.ovBig = server.arg("ovb") == "1";
     {
       static transit::Conn conns[transit::MAX_CONN];
       int nc = transit::parseConns(cfg.ovConn.c_str(), conns, transit::MAX_CONN);

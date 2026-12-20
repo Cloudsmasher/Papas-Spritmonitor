@@ -63,7 +63,7 @@ struct TransitView {
   char line[8];     // "65", "S"
   char from[32], to[32];
   int nDep;
-  TransitDep dep[2];
+  TransitDep dep[3];  // normal 2, groß 3
 };
 
 struct MainView {
@@ -136,6 +136,7 @@ struct MainView {
   // Bus und Bahn (ersetzt Platz 4 der Tankstellenliste)
   int nTransit;
   TransitView tr[2];
+  bool transitBig;  // groß: nur 2 Tankstellen, Abfahrten in großer Schrift
   // Mit Bus und Bahn aktualisiert das Display öfter als die Preise: "Stand" in der Kopfleiste ist dann
   // die Uhrzeit der Anzeige, der Zeitpunkt der Preise steht bei der Sorte
   bool priceInSub;

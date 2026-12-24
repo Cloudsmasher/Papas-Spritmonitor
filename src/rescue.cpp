@@ -80,6 +80,11 @@ bool rollback() {
   p.putUChar("n", 0);
   p.putLong64("su", 0);
   p.end();
+  // Diese Version nicht automatisch wieder installieren (siehe Update-Suche in app.cpp, NVS "au")
+  p.begin("au", false);
+  p.putString("bad", FW_VERSION);
+  p.remove("tgt");
+  p.end();
   LOG.printf("[rescue] Wechsel zur vorherigen Firmware (%s) – Neustart\n", d.version);
   LOG.flush();
   delay(100);

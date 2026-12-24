@@ -77,9 +77,11 @@ void setup() {
         localtime_r(&now, &lt);
         int64_t ln = (int64_t)cal::daysFromCivil(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday) * 86400 +
                      lt.tm_hour * 3600 + lt.tm_min * 60;
-        if (sched::inNight(ln, p) && !app::preShiftWindow(now)) {
+        if (sched::inNight(ln, p) && !app::preShiftWindow(now) && !app::extraWakeDue(now)) {
           LOG.println("[sleep] Nachtpause");
-          hw::deepSleep(app::computeNextWake(now), hw::WAKE_KEY0 | hw::WAKE_KEY1 | hw::WAKE_KEY2);
+          time_t w = app::computeNextWake(now), ex = app::nextExtraWake(now);
+          if (ex > now && ex < w) w = ex;
+          hw::deepSleep(w, hw::WAKE_KEY0 | hw::WAKE_KEY1 | hw::WAKE_KEY2);
         }
       }
       app::runCycle(false, true);

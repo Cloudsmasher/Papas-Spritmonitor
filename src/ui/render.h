@@ -12,6 +12,8 @@ void renderMaintenance(Canvas &c, const MaintenanceView &v);
 void renderGiftConfirm(Canvas &c);
 // Einfache Meldung: großer Titel und bis zu zwei Zeilen Text
 void renderMessage(Canvas &c, const char *title, const char *line1, const char *line2);
+// Sonderseite Heiligabend (24.12. 16 Uhr bis 26.12.), year für die Fußleiste
+void renderXmas(Canvas &c, int year);
 
 // Hilfsfunktionen (auch für Tests)
 // precip: Farbe von Regen/Schnee (auf blauem Grund WHITE verwenden)

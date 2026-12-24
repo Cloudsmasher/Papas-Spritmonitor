@@ -37,4 +37,9 @@ bool preShiftWindow(time_t now);
 
 // Nächste Weckzeit (UTC) für Anzeige/Schlaf
 time_t computeNextWake(time_t now);
+
+// Zusätzliche Weckzeit (UTC): Update-Suche (12/21 Uhr) oder Beginn der Sonderseite; 0 = keine
+time_t nextExtraWake(time_t now);
+// Update-Suche fällig (auch in der Nachtpause aufwachen)
+bool extraWakeDue(time_t now);
 }  // namespace app

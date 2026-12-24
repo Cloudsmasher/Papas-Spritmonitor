@@ -4,6 +4,8 @@
 #include <SHA2Builder.h>
 
 #include "rescue.h"
+#include "ui/calendar.h"
+#include "ui/special.h"
 #include "ui/tv.h"
 #include "version.h"
 
@@ -60,7 +62,7 @@ void configLoad() {
   if (cfg.fuel > FUEL_DIESEL || !(cfg.fuelMask & (1 << cfg.fuel))) cfg.fuel = firstFuel();
   if (cfg.radiusKm < 1 || cfg.radiusKm > 25) cfg.radiusKm = 5;
   if (cfg.intervalMin < 15) cfg.intervalMin = 30;
-  if (cfg.page > 2 && cfg.page != PAGE_RADAR) cfg.page = 0;
+  if (cfg.page > 2 && cfg.page != PAGE_RADAR && cfg.page != PAGE_XMAS) cfg.page = 0;
   if (cfg.ovInterval < 5 || cfg.ovInterval > 60) cfg.ovInterval = 10;
   if (cfg.apPass.length() < 8) cfg.apPass = DEFAULT_AP_PASS;
   if (!cfg.apSsid.length()) cfg.apSsid = DEFAULT_AP_SSID;
@@ -139,22 +141,38 @@ int tvPages() {
 
 bool radarPageShown() { return cfg.radarEnabled && cfg.page == PAGE_RADAR && !rescue::safe(); }
 
+bool xmasActive() {
+  time_t now = time(nullptr);
+  if (now < 1700000000) return false;  // Uhrzeit unbekannt
+  struct tm lt;
+  localtime_r(&now, &lt);
+  return special::at(lt.tm_mon + 1, lt.tm_mday, lt.tm_hour) == special::XMAS;
+}
+
+bool xmasPageShown() { return cfg.page == PAGE_XMAS && xmasActive(); }
+
 void stepPage(int dir) {
-  // Reihe: ausgewählte Sorten (E5, E10, Diesel), danach die TV-Seiten, dann das Regenradar
-  // Schlüssel: Sorte 0–2, TV-Seite p = 2 + p, Regenradar = 2 + PAGE_RADAR
-  int order[3 + 2 + 1], n = 0;
+  // Reihe: (Weihnachtsbild im Zeitraum), ausgewählte Sorten (E5, E10, Diesel), TV-Seiten, Regenradar
+  // Schlüssel: Sorte 0–2, TV-Seite p = 2 + p, Regenradar = 2 + PAGE_RADAR, Weihnachten = 2 + PAGE_XMAS
+  int order[1 + 3 + 2 + 1], n = 0;
+  bool xm = xmasActive();
+  if (xm) order[n++] = 2 + PAGE_XMAS;
+  int nx = n;
   for (int f = 0; f < 3; f++)
     if (cfg.fuelMask & (1 << f)) order[n++] = f;
-  int nf = n, tp = tvPages();
-  for (int p = 1; p <= tp && n < 5; p++) order[n++] = 2 + p;  // 3 = TV-Seite 1, 4 = TV-Seite 2
+  int nf = n, tp = tvPages();  // Sorten liegen bei order[nx … nf-1]
+  for (int p = 1; p <= tp && p <= 2; p++) order[n++] = 2 + p;  // 3 = TV-Seite 1, 4 = TV-Seite 2
   if (cfg.radarEnabled) order[n++] = 2 + PAGE_RADAR;
   if (!n) return;
   int cur = 0;
-  int key = (cfg.page && cfg.page <= tp) ? 2 + cfg.page : radarPageShown() ? 2 + PAGE_RADAR : (int)cfg.fuel;
+  int key = (cfg.page && cfg.page <= tp) ? 2 + cfg.page
+            : radarPageShown()             ? 2 + PAGE_RADAR
+            : (xm && cfg.page == PAGE_XMAS) ? 2 + PAGE_XMAS
+                                            : (int)cfg.fuel;
   for (int i = 0; i < n; i++)
     if (order[i] == key) cur = i;
   int next = ((cur + dir) % n + n) % n;
-  if (next < nf) {
+  if (next >= nx && next < nf) {
     cfg.fuel = (Fuel)order[next];
     cfg.page = 0;
   } else {

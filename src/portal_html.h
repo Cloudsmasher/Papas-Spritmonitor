@@ -153,6 +153,7 @@ footer b{color:#1e8c3c}
 
  <div id="p_upd" class="hide"><div class="card"><h2>Firmware-Update</h2>
   <p>Installiert: <b id="u_cur"></b></p>
+  <div class="hint">Das Display sucht jeden Tag gegen 12 und 21 Uhr selbst nach einer neuen Version und installiert sie (bei mehr als 30 % Akku). Hier lässt sich auch sofort suchen.</div>
   <button onclick="otaCheck()">Nach Updates suchen</button>
   <div id="u_msg" class="msg"></div>
   <button id="u_inst" class="hide" onclick="otaInstall()">Jetzt installieren</button>

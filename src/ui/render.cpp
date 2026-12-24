@@ -6,6 +6,7 @@
 
 #include "calendar.h"
 #include "fonts.h"
+#include "fonts_xl.h"
 #include "qrcodegen.h"
 #include "radar.h"
 #include "text.h"
@@ -2047,6 +2048,93 @@ void renderGiftConfirm(Canvas &c) {
   drawText(c, B28, Canvas::W / 2, 251, "Grüne Taste drücken", WHITE, CENTER);
   drawText(c, R17, Canvas::W / 2, 330, "zum Bestätigen innerhalb von 30 Sekunden.", BLACK, CENTER);
   drawText(c, R17, Canvas::W / 2, 360, "Ohne Tastendruck wird abgebrochen, nichts wird gelöscht.", BLACK, CENTER);
+}
+
+// ---------------------------------------------------------------- Sonderseite Weihnachten
+
+// Schneeflocke: sechs Arme mit kleinen Ästen
+static void snowflake(Canvas &c, int cx, int cy, int r, Color col) {
+  for (int k = 0; k < 6; k++) {
+    float a = k * (float)M_PI / 3;
+    float ex = cx + r * cosf(a), ey = cy + r * sinf(a);
+    c.line(cx, cy, ex, ey, 1.6f, col);
+    if (r >= 8) {
+      float bx = cx + r * 0.6f * cosf(a), by = cy + r * 0.6f * sinf(a), b = r * 0.32f;
+      c.line(bx, by, bx + b * cosf(a + 0.8f), by + b * sinf(a + 0.8f), 1.6f, col);
+      c.line(bx, by, bx + b * cosf(a - 0.8f), by + b * sinf(a - 0.8f), 1.6f, col);
+    }
+  }
+}
+
+static void bauble(Canvas &c, int cx, int cy, int r, Color col) {
+  c.fillCircle(cx, cy, r + 2, BLACK);
+  c.fillCircle(cx, cy, r, col);
+  c.fillRect(cx - r / 3, cy - r - 5, 2 * (r / 3) + 1, 5, BLACK);  // Kappe
+  c.fillCircle(cx - r / 3, cy - r / 3, r / 4 > 1 ? r / 4 : 1, WHITE);  // Glanz
+}
+
+static void giftBox(Canvas &c, int x, int y, int w, int h, Color box, Color ribbon) {
+  c.fillRect(x - 2, y - 2, w + 4, h + 4, BLACK);
+  c.fillRect(x, y, w, h, box);
+  c.fillRect(x + w / 2 - 5, y, 10, h, ribbon);
+  c.fillRect(x, y + h / 3 - 4, w, 8, ribbon);
+  // Schleife
+  c.fillTriangle(x + w / 2, y - 1, x + w / 2 - 18, y - 14, x + w / 2 - 18, y + 6, ribbon);
+  c.fillTriangle(x + w / 2, y - 1, x + w / 2 + 18, y - 14, x + w / 2 + 18, y + 6, ribbon);
+  c.fillCircle(x + w / 2, y - 1, 5, ribbon);
+}
+
+// Tannenbaum aus drei Etagen mit schwarzem Rand
+static void xmasTree(Canvas &c, int cx, int top, int H, Color col) {
+  int h = H / 3;
+  for (int pass = 0; pass < 2; pass++)
+    for (int i = 0; i < 3; i++) {
+      int y0 = top + i * h * 3 / 4, y1 = y0 + h + h / 3;
+      int w = (int)(H * (0.26f + 0.12f * i));
+      if (pass == 0) c.fillTriangle(cx, y0 - 2, cx - w - 2, y1 + 2, cx + w + 2, y1 + 2, BLACK);
+      else c.fillTriangle(cx, y0, cx - w, y1, cx + w, y1, col);
+    }
+}
+
+void renderXmas(Canvas &c, int year) {
+  c.clear(WHITE);
+  // Schnee im Hintergrund
+  static const int16_t fl[][3] = {{340, 40, 10}, {470, 70, 7},  {610, 34, 12}, {740, 60, 9},
+                                  {760, 200, 7}, {40, 60, 9},   {300, 300, 7}, {760, 330, 10},
+                                  {420, 420, 8}, {650, 440, 7}, {30, 250, 7},  {330, 440, 9}};
+  for (auto &f : fl) snowflake(c, f[0], f[1], f[2], BLUE);
+  // Baum mit Girlanden, Kugeln und Stern
+  const int cx = 165;
+  xmasTree(c, cx, 70, 300, GREEN);
+  c.fillRect(cx - 18, 352, 36, 48, BLACK);
+  c.line(cx - 50, 150, cx + 60, 175, 3, YELLOW);
+  c.line(cx - 85, 240, cx + 90, 262, 3, YELLOW);
+  c.line(cx - 115, 330, cx + 120, 350, 3, YELLOW);
+  bauble(c, cx - 20, 190, 9, RED);
+  bauble(c, cx + 40, 215, 9, BLUE);
+  bauble(c, cx - 60, 285, 10, YELLOW);
+  bauble(c, cx + 25, 300, 10, RED);
+  bauble(c, cx + 85, 320, 9, BLUE);
+  bauble(c, cx - 95, 355, 9, RED);
+  bauble(c, cx + 5, 130, 8, YELLOW);
+  drawStar(c, cx, 62, 26);
+  // Geschenke
+  giftBox(c, 52, 398, 72, 54, RED, YELLOW);
+  giftBox(c, 208, 410, 62, 42, BLUE, RED);
+  giftBox(c, 140, 422, 50, 30, YELLOW, GREEN);
+  c.fillRect(0, 454, Canvas::W, 26, BLUE);
+  // Gruß
+  const int tx = 560;
+  drawText(c, X72, tx, 160, "Frohe", RED, CENTER);
+  drawText(c, X60, tx, 232, "Weihnachten!", RED, CENTER);
+  c.fillRect(tx - 120, 262, 240, 4, GREEN);
+  drawText(c, B22, tx, 312, "Lieber Papa,", BLACK, CENTER);
+  drawText(c, R22, tx, 344, "ich wünsche dir ein schönes Fest", BLACK, CENTER);
+  drawText(c, R22, tx, 374, "und erholsame Feiertage!", BLACK, CENTER);
+  drawText(c, B22, tx, 418, "Dein Nino", BLUE, CENTER);
+  char y[24];
+  snprintf(y, sizeof y, "Heiligabend %d", year);
+  drawText(c, B17, Canvas::W / 2, 473, y, WHITE, CENTER);
 }
 
 void renderMessage(Canvas &c, const char *title, const char *line1, const char *line2) {

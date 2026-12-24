@@ -15,6 +15,7 @@
 #include "ui/calendar.h"
 #include "ui/render.h"
 #include "ui/schedule.h"
+#include "ui/special.h"
 #include "ui/tv.h"
 #include "version.h"
 
@@ -73,6 +74,115 @@ time_t computeNextWake(time_t now) {
     if (pre > ln + 5 * 60 && pre < lw) lw = pre;
   }
   return (time_t)(now + (lw - ln));
+}
+
+// ---------------------------------------------------------------- Automatische Updates
+// Täglich um 12 und 21 Uhr (plus 0–9 min je Gerät) auf GitHub nach einer neuen Version suchen und sie
+// installieren. NVS-Namespace "au": nc = nächste Suche (UTC), tgt = Version, die gerade installiert wird,
+// bad = Version, die nicht lief (Rollback durch Bootloader oder Rettungsmodus) – die wird übersprungen.
+static time_t localToUtc(time_t now, int64_t local) { return now + (time_t)(local - localEpoch(now)); }
+static int updateOffsetMin() { return (cfg.deviceOffset < 0 ? 7 : cfg.deviceOffset) % 10; }
+
+static time_t updateNextCheck() {
+  Preferences p;
+  if (!p.begin("au", true)) return 0;
+  time_t nc = (time_t)p.getLong64("nc", 0);
+  p.end();
+  return nc;
+}
+
+// Beim Start: Hat die letzte automatische Installation geklappt?
+static void autoUpdateBootCheck() {
+  Preferences p;
+  p.begin("au", false);
+  String tgt = p.getString("tgt", "");
+  if (tgt.length()) {
+    if (tgt == FW_VERSION) {
+      LOG.printf("[au] v%s läuft\n", FW_VERSION);
+    } else {
+      LOG.printf("[au] v%s lief nicht (jetzt v%s) – wird übersprungen\n", tgt.c_str(), FW_VERSION);
+      p.putString("bad", tgt);
+    }
+    p.remove("tgt");
+  }
+  p.end();
+}
+
+static void autoUpdate(time_t now) {
+  Preferences p;
+  p.begin("au", false);
+  int64_t nc = p.getLong64("nc", 0);
+  int64_t ln = localEpoch(now);
+  if (!nc || nc - (int64_t)now > 24 * 3600) {
+    // erster Start mit dieser Funktion oder Uhr verstellt: nächsten Termin merken
+    p.putLong64("nc", localToUtc(now, special::nextUpdateCheck(ln, updateOffsetMin())));
+    p.end();
+    return;
+  }
+  if ((int64_t)now < nc - 120 || ota::isPendingVerify()) {  // noch nicht fällig bzw. erst bestätigen
+    p.end();
+    return;
+  }
+  // nächster Termin (5 min weiter gerechnet, damit nicht derselbe herauskommt), vorab gespeichert,
+  // damit ein Fehler beim Installieren keine Schleife auslöst
+  p.putLong64("nc", localToUtc(now, special::nextUpdateCheck(ln + 300, updateOffsetMin())));
+  String bad = p.getString("bad", "");
+  p.end();
+  ota::Manifest m;
+  ota::checkManifest(cfg.effectiveRepo(), m);
+  if (!m.ok) {
+    LOG.printf("[au] keine Auskunft: %s\n", m.error.c_str());
+    return;
+  }
+  if (ota::compareVersions(m.version, FW_VERSION) <= 0) {
+    LOG.printf("[au] aktuell (v%s)\n", FW_VERSION);
+    return;
+  }
+  if (m.version == bad) {
+    LOG.printf("[au] v%s lief schon einmal nicht – übersprungen\n", m.version.c_str());
+    return;
+  }
+  String why;
+  if (!ota::powerOk(why)) {
+    LOG.printf("[au] %s\n", why.c_str());
+    return;
+  }
+  LOG.printf("[au] installiere v%s\n", m.version.c_str());
+  p.begin("au", false);
+  p.putString("tgt", m.version);
+  p.end();
+  ota::idleHook = hw::wdtFeed;
+  bool ok = ota::installFromUrl(m.url, m.sha256);
+  ota::idleHook = nullptr;
+  if (ok) {
+    storeSave();
+    LOG.println("[au] installiert – Neustart");
+    LOG.flush();
+    delay(200);
+    ESP.restart();
+  }
+  LOG.printf("[au] fehlgeschlagen: %s\n", ota::status);
+  p.begin("au", false);
+  p.remove("tgt");  // beim nächsten Termin erneut versuchen
+  p.end();
+}
+
+time_t nextExtraWake(time_t now) {
+  time_t best = 0;
+  time_t nc = updateNextCheck();
+  if (nc > now) best = nc;
+  // Beginn der Sonderseite (24.12. 16 Uhr), ein paar Sekunden danach
+  int64_t xs = special::nextStart(localEpoch(now));
+  if (xs) {
+    time_t t = localToUtc(now, xs) + 20 + (time_t)(rnd() % 40);
+    if (t > now && (!best || t < best)) best = t;
+  }
+  return best;
+}
+
+bool extraWakeDue(time_t now) {
+  time_t nc = updateNextCheck();
+  return nc && now >= nc - 120;
 }
 
 void maybeFetchOno(time_t now, bool force) {
@@ -653,9 +763,13 @@ static void fetchTransit(time_t now, bool mayRelearn) {
   store.ovError = !ok;
 }
 
+// Sonderseite Weihnachten schon gezeichnet (dann bei Timer-Weckungen nicht neu zeichnen)
+RTC_DATA_ATTR static bool rtcXmasDrawn = false;
+
 void runCycle(bool alreadyOnline, bool timerWake) {
   // Schutz gegen Einfrieren: hängt ein Schritt länger als 2 Minuten, startet der Chip neu
   hw::wdtStart(120);
+  autoUpdateBootCheck();
   bool online = alreadyOnline || net::connect(cfg.wifiSsid, cfg.wifiPass);
   if (online && cfg.deviceOffset < 0) {
     // esp_random() liefert erst mit aktivem WLAN echte Zufallswerte
@@ -666,6 +780,25 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   time_t now = time(nullptr);
   rescue::update(now, timeOk);
   radarCheckHealth(now);
+  struct tm nowLt;
+  localtime_r(&now, &nowLt);
+  // Sonderseite Weihnachten: zu Beginn des Zeitraums einmal je Jahr von selbst zeigen, danach zurück
+  if (timeOk) {
+    if (xmasActive()) {
+      Preferences p;
+      p.begin("sp", false);
+      if (p.getUShort("x", 0) != nowLt.tm_year + 1900) {
+        p.putUShort("x", nowLt.tm_year + 1900);
+        cfg.page = PAGE_XMAS;
+        configSave();
+        LOG.println("[sp] Weihnachten");
+      }
+      p.end();
+    } else if (cfg.page == PAGE_XMAS) {
+      cfg.page = 0;
+      configSave();
+    }
+  }
   // Frisch installierte Firmware: erst die Spritseite zeigen und sich damit bestätigen.
   // Sonst könnte ein Neustart durch den Watchdog auf eine ältere (womöglich hängende) Version zurückfallen.
   if (ota::isPendingVerify() && cfg.page == PAGE_RADAR) {
@@ -712,7 +845,9 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     maybeFetchOno(now);
     if (tvPageShown()) fetchTv(now);
     else if (radarPageShown()) fetchRadar(now);
-    else if (ovActive()) fetchTransit(now, fuelDue);
+    else if (ovActive() && !xmasPageShown()) fetchTransit(now, fuelDue);
+    // täglich 12 und 21 Uhr: neue Firmware suchen und installieren (startet dann neu)
+    if (timeOk) autoUpdate(now);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
     if (!cfg.apiKey.length()) dataOk = wxOk;
   } else {
@@ -731,31 +866,47 @@ void runCycle(bool alreadyOnline, bool timerWake) {
       // Regenradar veraltet schnell: alle 15 min (plus ein paar Sekunden Zufall), nicht in der Nachtpause
       time_t tw = now + radar::INTERVAL_MIN * 60 + (time_t)(rnd() % 40);
       if (tw < next && !sched::inNight(localEpoch(tw), schedParams())) next = tw;
-    } else if (ovActive() && cfg.ovConn.length() && !tvPageShown()) {
+    } else if (ovActive() && cfg.ovConn.length() && !tvPageShown() && !xmasPageShown()) {
       // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
       // aber nicht in der Nachtpause
       time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);
       if (tw < next && (!sched::inNight(localEpoch(tw), schedParams()) || preShiftWindow(tw))) next = tw;
     }
+    // Update-Suche und Beginn der Sonderseite
+    time_t ex = nextExtraWake(now);
+    if (ex > now && ex < next) next = ex;
   }
   store.nextWake = next;
   static MainView v;
   bool radarShown = radarPageShown();
-  if (radarShown) radarStage(4);
-  hw::wdtFeed();
-  buildView(v, now, next, online, ip);
-  if (cfg.layout == 1) ui::renderMainModern(hw::canvas(), v);
-  else ui::renderMain(hw::canvas(), v);
-  hw::displayShow();
+  bool xmShown = xmasPageShown();
+  // nicht neu zeichnen: Weihnachtsbild steht schon / Weckung nur für die Update-Suche in der Nachtpause
+  bool nightNow = timerWake && timeOk && sched::inNight(localEpoch(now), schedParams()) && !preShiftWindow(now);
+  bool skipDraw = (xmShown && timerWake && rtcXmasDrawn) || nightNow;
+  if (skipDraw) {
+    LOG.println("[epd] Bild bleibt stehen");
+  } else {
+    if (radarShown) radarStage(4);
+    hw::wdtFeed();
+    if (xmShown) {
+      ui::renderXmas(hw::canvas(), nowLt.tm_year + 1900);
+    } else {
+      buildView(v, now, next, online, ip);
+      if (cfg.layout == 1) ui::renderMainModern(hw::canvas(), v);
+      else ui::renderMain(hw::canvas(), v);
+    }
+    hw::displayShow();
+    if (radarShown) radarStage(0);
+    rtcXmasDrawn = xmShown;
+  }
   shown = true;
-  if (radarShown) radarStage(0);
   rescue::cycleOk();
 
   // Rollback-Schutz: nur bestätigen, wenn WLAN + Daten + Anzeige geklappt haben
   if (online && dataOk && shown) ota::markValidIfPending();
   if (cfg.lastVersion != FW_VERSION) {
-    // "Aktualisiert auf …" nur einmal anzeigen
-    if (dataOk) {
+    // "Aktualisiert auf …" nur einmal anzeigen (also erst, wenn die normale Seite gezeichnet wurde)
+    if (dataOk && !xmShown && !skipDraw) {
       cfg.lastVersion = FW_VERSION;
       configSave();
     }

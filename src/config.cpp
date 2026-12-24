@@ -62,7 +62,7 @@ void configLoad() {
   if (cfg.fuel > FUEL_DIESEL || !(cfg.fuelMask & (1 << cfg.fuel))) cfg.fuel = firstFuel();
   if (cfg.radiusKm < 1 || cfg.radiusKm > 25) cfg.radiusKm = 5;
   if (cfg.intervalMin < 15) cfg.intervalMin = 30;
-  if (cfg.page > 2 && cfg.page != PAGE_RADAR && cfg.page != PAGE_XMAS) cfg.page = 0;
+  if (cfg.page > 2 && cfg.page != PAGE_RADAR && cfg.page != PAGE_SPECIAL) cfg.page = 0;
   if (cfg.ovInterval < 5 || cfg.ovInterval > 60) cfg.ovInterval = 10;
   if (cfg.apPass.length() < 8) cfg.apPass = DEFAULT_AP_PASS;
   if (!cfg.apSsid.length()) cfg.apSsid = DEFAULT_AP_SSID;
@@ -141,22 +141,24 @@ int tvPages() {
 
 bool radarPageShown() { return cfg.radarEnabled && cfg.page == PAGE_RADAR && !rescue::safe(); }
 
-bool xmasActive() {
+uint8_t specialKind() {
   time_t now = time(nullptr);
-  if (now < 1700000000) return false;  // Uhrzeit unbekannt
+  if (now < 1700000000) return special::NONE;  // Uhrzeit unbekannt
   struct tm lt;
   localtime_r(&now, &lt);
-  return special::at(lt.tm_mon + 1, lt.tm_mday, lt.tm_hour) == special::XMAS;
+  return special::at(lt.tm_mon + 1, lt.tm_mday, lt.tm_hour);
 }
 
-bool xmasPageShown() { return cfg.page == PAGE_XMAS && xmasActive(); }
+bool specialActive() { return specialKind() != special::NONE; }
+
+bool specialPageShown() { return cfg.page == PAGE_SPECIAL && specialActive(); }
 
 void stepPage(int dir) {
-  // Reihe: (Weihnachtsbild im Zeitraum), ausgewählte Sorten (E5, E10, Diesel), TV-Seiten, Regenradar
-  // Schlüssel: Sorte 0–2, TV-Seite p = 2 + p, Regenradar = 2 + PAGE_RADAR, Weihnachten = 2 + PAGE_XMAS
+  // Reihe: (Sonderseite Weihnachten/Neujahr im Zeitraum), ausgewählte Sorten (E5, E10, Diesel), TV-Seiten, Regenradar
+  // Schlüssel: Sorte 0–2, TV-Seite p = 2 + p, Regenradar = 2 + PAGE_RADAR, Sonderseite = 2 + PAGE_SPECIAL
   int order[1 + 3 + 2 + 1], n = 0;
-  bool xm = xmasActive();
-  if (xm) order[n++] = 2 + PAGE_XMAS;
+  bool xm = specialActive();
+  if (xm) order[n++] = 2 + PAGE_SPECIAL;
   int nx = n;
   for (int f = 0; f < 3; f++)
     if (cfg.fuelMask & (1 << f)) order[n++] = f;
@@ -167,7 +169,7 @@ void stepPage(int dir) {
   int cur = 0;
   int key = (cfg.page && cfg.page <= tp) ? 2 + cfg.page
             : radarPageShown()             ? 2 + PAGE_RADAR
-            : (xm && cfg.page == PAGE_XMAS) ? 2 + PAGE_XMAS
+            : (xm && cfg.page == PAGE_SPECIAL) ? 2 + PAGE_SPECIAL
                                             : (int)cfg.fuel;
   for (int i = 0; i < n; i++)
     if (order[i] == key) cur = i;

@@ -7,13 +7,14 @@
 
 namespace special {
 
-enum Kind : uint8_t { NONE = 0, XMAS = 1 };
+enum Kind : uint8_t { NONE = 0, XMAS = 1, NEWYEAR = 2 };
 
-// Weihnachtsbild: 24.12. ab 16:00 bis Ende 26.12.
+// Weihnachtsbild: 24.12. ab 16:00 bis Ende 26.12. · Neujahrsbild: 1.1. ab 0:00 bis Ende 1.1.
 static const int XMAS_START_HOUR = 16;
 
 inline Kind at(int month, int day, int hour) {
   if (month == 12 && ((day == 24 && hour >= XMAS_START_HOUR) || day == 25 || day == 26)) return XMAS;
+  if (month == 1 && day == 1) return NEWYEAR;
   return NONE;
 }
 
@@ -30,6 +31,8 @@ inline int64_t nextStart(int64_t local) {
   int y, m, d;
   cal::civilFromDays((int32_t)days, y, m, d);
   for (int yy = y; yy <= y + 1; yy++) {
+    int64_t ny = (int64_t)cal::daysFromCivil(yy, 1, 1) * 86400;
+    if (ny > local) return ny;
     int64_t s = (int64_t)cal::daysFromCivil(yy, 12, 24) * 86400 + XMAS_START_HOUR * 3600;
     if (s > local) return s;
   }

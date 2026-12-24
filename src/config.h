@@ -59,12 +59,13 @@ Fuel stepFuel(Fuel f, int dir);
 // Pfeiltasten: durch alle Seiten blättern (ausgewählte Sorten, dann die TV-Seiten)
 void stepPage(int dir);
 static const uint8_t PAGE_RADAR = 9;
-static const uint8_t PAGE_XMAS = 10;  // Sonderseite 24.12. 16 Uhr bis 26.12. (nur in diesem Zeitraum)
+static const uint8_t PAGE_SPECIAL = 10;  // Sonderseite Weihnachten/Neujahr (nur im jeweiligen Zeitraum, ui/special.h)
 // true, wenn gerade die Seite „Regenradar“ angezeigt wird
 bool radarPageShown();
-// Sonderseite Weihnachten: gerade im Zeitraum bzw. gerade angezeigt
-bool xmasActive();
-bool xmasPageShown();
+// Sonderseite (Weihnachten/Neujahr): Art im Moment (special::Kind, 0 = keine), im Zeitraum bzw. gerade angezeigt
+uint8_t specialKind();
+bool specialActive();
+bool specialPageShown();
 // Anzahl der TV-Seiten (0 = TV-Seite aus oder keine Sender)
 int tvPages();
 

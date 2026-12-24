@@ -171,10 +171,10 @@ time_t nextExtraWake(time_t now) {
   time_t best = 0;
   time_t nc = updateNextCheck();
   if (nc > now) best = nc;
-  // Beginn der Sonderseite (24.12. 16 Uhr), ein paar Sekunden danach
+  // Beginn der Sonderseite (24.12. 16 Uhr, 1.1. 0 Uhr), ein paar Sekunden danach
   int64_t xs = special::nextStart(localEpoch(now));
   if (xs) {
-    time_t t = localToUtc(now, xs) + 20 + (time_t)(rnd() % 40);
+    time_t t = localToUtc(now, xs) + 5 + (time_t)(rnd() % 10);
     if (t > now && (!best || t < best)) best = t;
   }
   return best;
@@ -182,7 +182,10 @@ time_t nextExtraWake(time_t now) {
 
 bool extraWakeDue(time_t now) {
   time_t nc = updateNextCheck();
-  return nc && now >= nc - 120;
+  if (nc && now >= nc - 120) return true;
+  // Beginn einer Sonderseite (z. B. Neujahr um 0 Uhr, auch in der Nachtpause): 2 min vorher bis 15 min danach
+  int64_t ln = localEpoch(now), st = special::nextStart(ln - 900);
+  return st && ln >= st - 120 && ln < st + 900;
 }
 
 void maybeFetchOno(time_t now, bool force) {
@@ -763,8 +766,8 @@ static void fetchTransit(time_t now, bool mayRelearn) {
   store.ovError = !ok;
 }
 
-// Sonderseite Weihnachten schon gezeichnet (dann bei Timer-Weckungen nicht neu zeichnen)
-RTC_DATA_ATTR static bool rtcXmasDrawn = false;
+// Art der Sonderseite, die gerade auf dem Display steht (0 = keine; dann bei Timer-Weckungen nicht neu zeichnen)
+RTC_DATA_ATTR static uint8_t rtcSpecialDrawn = 0;
 
 void runCycle(bool alreadyOnline, bool timerWake) {
   // Schutz gegen Einfrieren: hängt ein Schritt länger als 2 Minuten, startet der Chip neu
@@ -782,19 +785,21 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   radarCheckHealth(now);
   struct tm nowLt;
   localtime_r(&now, &nowLt);
-  // Sonderseite Weihnachten: zu Beginn des Zeitraums einmal je Jahr von selbst zeigen, danach zurück
+  // Sonderseite (Weihnachten/Neujahr): zu Beginn des Zeitraums einmal je Jahr von selbst zeigen, danach zurück
+  uint8_t spKind = specialKind();
   if (timeOk) {
-    if (xmasActive()) {
+    if (spKind != special::NONE) {
       Preferences p;
       p.begin("sp", false);
-      if (p.getUShort("x", 0) != nowLt.tm_year + 1900) {
-        p.putUShort("x", nowLt.tm_year + 1900);
-        cfg.page = PAGE_XMAS;
+      const char *key = spKind == special::NEWYEAR ? "n" : "x";
+      if (p.getUShort(key, 0) != nowLt.tm_year + 1900) {
+        p.putUShort(key, nowLt.tm_year + 1900);
+        cfg.page = PAGE_SPECIAL;
         configSave();
-        LOG.println("[sp] Weihnachten");
+        LOG.printf("[sp] Sonderseite %u\n", spKind);
       }
       p.end();
-    } else if (cfg.page == PAGE_XMAS) {
+    } else if (cfg.page == PAGE_SPECIAL) {
       cfg.page = 0;
       configSave();
     }
@@ -845,7 +850,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     maybeFetchOno(now);
     if (tvPageShown()) fetchTv(now);
     else if (radarPageShown()) fetchRadar(now);
-    else if (ovActive() && !xmasPageShown()) fetchTransit(now, fuelDue);
+    else if (ovActive() && !specialPageShown()) fetchTransit(now, fuelDue);
     // täglich 12 und 21 Uhr: neue Firmware suchen und installieren (startet dann neu)
     if (timeOk) autoUpdate(now);
     // ohne API-Key gilt der Wetterabruf als Nachweis, dass Netz und Daten funktionieren
@@ -866,7 +871,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
       // Regenradar veraltet schnell: alle 15 min (plus ein paar Sekunden Zufall), nicht in der Nachtpause
       time_t tw = now + radar::INTERVAL_MIN * 60 + (time_t)(rnd() % 40);
       if (tw < next && !sched::inNight(localEpoch(tw), schedParams())) next = tw;
-    } else if (ovActive() && cfg.ovConn.length() && !tvPageShown() && !xmasPageShown()) {
+    } else if (ovActive() && cfg.ovConn.length() && !tvPageShown() && !specialPageShown()) {
       // Abfahrten öfter: nach dem eingestellten Intervall (plus ein paar Sekunden Zufall),
       // aber nicht in der Nachtpause
       time_t tw = now + cfg.ovInterval * 60 + (time_t)(rnd() % 40);
@@ -879,17 +884,20 @@ void runCycle(bool alreadyOnline, bool timerWake) {
   store.nextWake = next;
   static MainView v;
   bool radarShown = radarPageShown();
-  bool xmShown = xmasPageShown();
-  // nicht neu zeichnen: Weihnachtsbild steht schon / Weckung nur für die Update-Suche in der Nachtpause
+  bool xmShown = specialPageShown();
+  bool spDrawn = xmShown && rtcSpecialDrawn == spKind;
+  // nicht neu zeichnen: Sonderseite steht schon / Weckung nur für die Update-Suche in der Nachtpause.
+  // Eine neue Sonderseite (Neujahr um 0 Uhr) wird auch in der Nachtpause gezeichnet.
   bool nightNow = timerWake && timeOk && sched::inNight(localEpoch(now), schedParams()) && !preShiftWindow(now);
-  bool skipDraw = (xmShown && timerWake && rtcXmasDrawn) || nightNow;
+  bool skipDraw = (spDrawn && timerWake) || (nightNow && !(xmShown && !spDrawn));
   if (skipDraw) {
     LOG.println("[epd] Bild bleibt stehen");
   } else {
     if (radarShown) radarStage(4);
     hw::wdtFeed();
     if (xmShown) {
-      ui::renderXmas(hw::canvas(), nowLt.tm_year + 1900);
+      if (spKind == special::NEWYEAR) ui::renderNewYear(hw::canvas(), nowLt.tm_year + 1900);
+      else ui::renderXmas(hw::canvas(), nowLt.tm_year + 1900);
     } else {
       buildView(v, now, next, online, ip);
       if (cfg.layout == 1) ui::renderMainModern(hw::canvas(), v);
@@ -897,7 +905,7 @@ void runCycle(bool alreadyOnline, bool timerWake) {
     }
     hw::displayShow();
     if (radarShown) radarStage(0);
-    rtcXmasDrawn = xmShown;
+    rtcSpecialDrawn = xmShown ? spKind : (uint8_t)special::NONE;
   }
   shown = true;
   rescue::cycleOk();

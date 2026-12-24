@@ -363,9 +363,16 @@ static void testRadar() {
               special::atLocal(L(2026, 7, 24, 18, 0)) == special::NONE,
           "Weihnachten: Zeitfenster");
     check(special::nextStart(L(2026, 12, 24, 9, 57)) == L(2026, 12, 24, 16, 0) &&
-              special::nextStart(L(2026, 12, 24, 16, 0)) == L(2027, 12, 24, 16, 0) &&
+              special::nextStart(L(2026, 12, 24, 16, 0)) == L(2027, 1, 1, 0, 0) &&
+              special::nextStart(L(2027, 1, 1, 0, 0)) == L(2027, 12, 24, 16, 0) &&
               special::nextStart(L(2026, 3, 1, 0, 0)) == L(2026, 12, 24, 16, 0),
-          "Weihnachten: nächster Beginn");
+          "Sonderseiten: nächster Beginn");
+    check(special::atLocal(L(2026, 12, 31, 23, 59)) == special::NONE &&
+              special::atLocal(L(2027, 1, 1, 0, 0)) == special::NEWYEAR &&
+              special::atLocal(L(2027, 1, 1, 23, 59)) == special::NEWYEAR &&
+              special::atLocal(L(2027, 1, 2, 0, 0)) == special::NONE &&
+              special::nextStart(L(2026, 12, 31, 23, 59)) == L(2027, 1, 1, 0, 0),
+          "Neujahr: Zeitfenster");
     check(special::nextUpdateCheck(L(2026, 12, 24, 9, 57), 3) == L(2026, 12, 24, 12, 3) &&
               special::nextUpdateCheck(L(2026, 12, 24, 12, 3), 3) == L(2026, 12, 24, 21, 3) &&
               special::nextUpdateCheck(L(2026, 12, 24, 21, 5), 3) == L(2026, 12, 25, 12, 3) &&
@@ -707,6 +714,9 @@ int main(int argc, char **argv) {
   strcpy(g.switchHint, "Schalter auf ON stellen, dann grüne Taste drücken");
   ui::renderXmas(c, 2026);
   snprintf(path, sizeof path, "%s/weihnachten.ppm", out);
+  c.save(path);
+  ui::renderNewYear(c, 2027);
+  snprintf(path, sizeof path, "%s/neujahr.ppm", out);
   c.save(path);
   ui::renderGift(c, g);
   snprintf(path, sizeof path, "%s/gift.ppm", out);

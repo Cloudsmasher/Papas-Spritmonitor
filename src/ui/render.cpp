@@ -2137,6 +2137,133 @@ void renderXmas(Canvas &c, int year) {
   drawText(c, B17, Canvas::W / 2, 473, y, WHITE, CENTER);
 }
 
+// ---------------------------------------------------------------- Sonderseite Neujahr
+
+// Feuerwerk: Strahlen um einen Mittelpunkt, Punkte an den Enden
+static void burst(Canvas &c, int cx, int cy, int r, int n, Color col, Color tip) {
+  for (int k = 0; k < n; k++) {
+    float a = k * 2 * (float)M_PI / n;
+    c.line(cx + r * 0.3f * cosf(a), cy + r * 0.3f * sinf(a), cx + r * 0.85f * cosf(a), cy + r * 0.85f * sinf(a), 2.2f,
+           col);
+    c.fillCircle((int)lroundf(cx + r * cosf(a)), (int)lroundf(cy + r * sinf(a)), 2, tip);
+  }
+  c.fillCircle(cx, cy, 3, tip);
+}
+
+// Rakete mit Flamme und Funkenschweif; (x, y) = Spitze, tilt in Grad (0 = senkrecht nach oben)
+static void rocket(Canvas &c, int x, int y, float tilt, Color body, int trail) {
+  float a = tilt * (float)M_PI / 180, ca = cosf(a), sa = sinf(a);
+  const float k = 1.3f;                                  // Größe
+  auto P = [&](float px, float py, int &ox, int &oy) {  // lokal: py wächst nach unten (zum Schweif)
+    px *= k;
+    py *= k;
+    ox = (int)lroundf(x + px * ca - py * sa);
+    oy = (int)lroundf(y + px * sa + py * ca);
+  };
+  int ax, ay, bx, by, cx2, cy2;
+  // Funkenschweif: Punkte, die nach hinten kleiner werden und leicht pendeln
+  for (int i = 0; i < trail / 9; i++) {
+    float d = 58 + i * 9, w = ((i * 7) % 5 - 2) * 1.6f;
+    P(w, d, ax, ay);
+    int r = 3 - i * 3 / (trail / 9 + 1);
+    c.fillCircle(ax, ay, r > 0 ? r + 1 : 1, (i % 3 == 1) ? RED : YELLOW);
+  }
+  // Flamme
+  P(-6, 40, ax, ay);
+  P(6, 40, bx, by);
+  P(0, 60, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, YELLOW);
+  P(-3, 40, ax, ay);
+  P(3, 40, bx, by);
+  P(0, 51, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, RED);
+  // Leitwerk
+  P(-7, 28, ax, ay);
+  P(-15, 42, bx, by);
+  P(-7, 40, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, BLACK);
+  P(7, 28, ax, ay);
+  P(15, 42, bx, by);
+  P(7, 40, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, BLACK);
+  // Körper mit Rand und Ring
+  P(0, 13, ax, ay);
+  P(0, 39, bx, by);
+  c.line(ax, ay, bx, by, 20, BLACK);
+  c.line(ax, ay, bx, by, 14, body);
+  P(-6, 24, ax, ay);
+  P(6, 24, bx, by);
+  c.line(ax, ay, bx, by, 3, WHITE);
+  // Spitze
+  P(-8, 14, ax, ay);
+  P(8, 14, bx, by);
+  P(0, -2, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, BLACK);
+  P(-5, 13, ax, ay);
+  P(5, 13, bx, by);
+  P(0, 2, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, body == RED ? YELLOW : RED);
+}
+
+// Sektglas: Kelch, Stiel, Fuß; (x, y) = unteres Ende des Kelchs, tilt in Grad
+static void champagneGlass(Canvas &c, int x, int y, float tilt, Color drink) {
+  float a = tilt * (float)M_PI / 180, ca = cosf(a), sa = sinf(a);
+  auto P = [&](float px, float py, int &ox, int &oy) {
+    ox = (int)lroundf(x + px * ca - py * sa);
+    oy = (int)lroundf(y + px * sa + py * ca);
+  };
+  int ax, ay, bx, by, cx2, cy2;
+  P(-27, -82, ax, ay);
+  P(27, -82, bx, by);
+  P(0, 2, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, BLACK);
+  P(-23, -78, ax, ay);
+  P(23, -78, bx, by);
+  P(0, -5, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, WHITE);
+  P(-17, -58, ax, ay);
+  P(17, -58, bx, by);
+  P(0, -6, cx2, cy2);
+  c.fillTriangle(ax, ay, bx, by, cx2, cy2, drink);
+  P(0, 0, ax, ay);
+  P(0, 48, bx, by);
+  c.line(ax, ay, bx, by, 4, BLACK);
+  P(-22, 50, ax, ay);
+  P(22, 50, bx, by);
+  c.line(ax, ay, bx, by, 5, BLACK);
+}
+
+void renderNewYear(Canvas &c, int year) {
+  c.clear(WHITE);
+  c.fillRect(0, 0, Canvas::W, 12, BLUE);
+  c.fillRect(0, Canvas::H - 12, Canvas::W, 12, BLUE);
+  // Raketen steigen auf, oben explodiert das Feuerwerk
+  burst(c, 92, 58, 34, 12, RED, YELLOW);
+  burst(c, 318, 52, 30, 10, BLUE, YELLOW);
+  burst(c, 742, 66, 36, 12, GREEN, YELLOW);
+  rocket(c, 48, 140, 10, RED, 100);
+  rocket(c, 345, 128, -12, BLUE, 90);
+  rocket(c, 756, 180, -6, GREEN, 110);
+  // zwei Gläser stoßen an, dazwischen Funken
+  champagneGlass(c, 146, 330, 16, YELLOW);
+  champagneGlass(c, 244, 330, -16, YELLOW);
+  burst(c, 195, 202, 30, 10, RED, YELLOW);
+  drawStar(c, 80, 430, 12);
+  drawStar(c, 320, 434, 12);
+  drawStar(c, 760, 420, 10);
+  // Gruß
+  const int tx = 575;
+  char y[8];
+  snprintf(y, sizeof y, "%d", year);
+  drawText(c, X72, tx, 130, "Frohes", RED, CENTER);
+  drawText(c, X60, tx, 198, "neues Jahr!", RED, CENTER);
+  drawText(c, X72, tx, 288, y, BLUE, CENTER);
+  c.fillRect(tx - 110, 310, 220, 4, YELLOW);
+  drawText(c, R20, tx, 350, "Lieber Papa, alles Gute, Gesundheit", BLACK, CENTER);
+  drawText(c, R20, tx, 378, "und viel Glück im neuen Jahr!", BLACK, CENTER);
+  drawText(c, B22, tx, 420, "Dein Nino", GREEN, CENTER);
+}
+
 void renderMessage(Canvas &c, const char *title, const char *line1, const char *line2) {
   c.clear(WHITE);
   c.fillRect(0, 0, Canvas::W, 14, GREEN);
